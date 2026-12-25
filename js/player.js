@@ -13,6 +13,8 @@
 export const PS = Object.freeze({ UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 });
 
 const API_SRC = 'https://www.youtube.com/iframe_api';
+/** An ad whose clock has stood still for this many checks (two a second) has been paused. */
+const AD_PAUSED = 6;
 let apiPromise = null;
 
 export function loadYouTubeApi(timeoutMs = 15000) {
@@ -74,7 +76,10 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   let ad = false;
   let started = false; // the song itself has begun since the last cue or load
   let afterAd = null; // a position asked for during an ad or a pending start; the song comes in there
-  let wantPlay = false; // the page asked for playback and nothing has cancelled that since
+  let wantPlay = false; // playback was asked for and nothing has cancelled that since
+  let own = false; // the start under way was made on the video's own button
+  let dropped = false; // the page paused or stopped the video since the last cue, load or play
+  let cueingUntil = 0; // cue() is under way: the "unstarted" reported on the way is not a start
   let errored = false; // a video error was reported since the last cue or load
   let dead = false; // never became ready in time: destroyed, and its events mean nothing
   let previousVideo = null; // the video currentVideo replaced, and when
@@ -161,7 +166,17 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
           }
           // Before the song has started, "ended" is about whatever ran in front of it.
           if (next === PS.ENDED && !started) next = PS.UNSTARTED;
+          if (next === PS.ENDED && code === PS.ENDED) return; // said twice, but the song ended once
+          const before = code;
           code = next;
+          if (code === PS.CUED) {
+            // Waiting again, so the next time it leaves this state is a start of its own.
+            cueingUntil = 0;
+            dropped = false;
+            if (own) own = wantPlay = false; // a slow cue after all, not a start
+            // A cue passes through "unstarted" on its way here, which set off a watch for nothing.
+            if (!wantPlay) stopWatch();
+          }
           if (code === PS.PLAYING) {
             // Loading a video may or may not reset the speed, and no event says which.
             const rate = Number(call(() => yt.getPlaybackRate()));
@@ -192,7 +207,13 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
             // Either YouTube's own button was pressed, or a start the page asked for fell back
             // here after buffering (seen on the real player after a version switch). An ad may
             // follow; only a start the page asked for can be called blocked.
-            watchStart(wantPlay);
+            const asked = wantPlay;
+            // A waiting video leaves "cued" when it is started. Without a word from the page that was
+            // the video's own button, and a jump or a version switch must not cancel that start.
+            if (!asked && before === PS.CUED && performance.now() >= cueingUntil && !errored && !dropped) {
+              own = wantPlay = true;
+            }
+            watchStart(asked);
           }
           if (onState) onState(code);
         },
@@ -287,10 +308,10 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   }
 
   /**
-   * Works out why nothing is playing yet. The API has no event for either case:
+   * Works out why nothing is playing yet. The API has no event for any of these cases:
    * during an ad the state stays "unstarted" while the player's clock runs with the ad,
-   * and where a browser only starts media from a tap inside the video (some in-app
-   * browsers) the state stays put and the clock stands still.
+   * an ad that is paused only stops that clock, and where a browser only starts media from
+   * a tap inside the video (some in-app browsers) the state stays put and the clock stands still.
    * @param {boolean} asked true when the page itself asked for playback
    */
   function watchStart(asked) {
@@ -298,6 +319,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     const began = performance.now();
     let last = rawTime();
     let moving = 0;
+    let still = 0; // checks in a row that found the ad's clock standing
     let acknowledged = false; // the player answered the request with "unstarted"
     startWatch = setInterval(() => {
       if (code !== PS.UNSTARTED && code !== PS.CUED) return; // a state change sorts this out
@@ -312,10 +334,19 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
         setBlocked(false);
         // An ad only runs because someone started playback, perhaps on the video's own button.
         // The song is wanted, so until something cancels that a version switch keeps it coming.
-        if (!ad) wantPlay = true;
+        // The same goes for an ad that was paused and goes on, tapped inside the video.
+        if (!ad || still >= (dropped ? 2 : AD_PAUSED)) {
+          wantPlay = true;
+          dropped = false;
+        }
+        still = 0;
         setAd(true);
-      } else if (asked && !ad && !moved && performance.now() - began >= patience) {
-        setBlocked(true);
+      } else if (ad && !moved) {
+        // Paused, by a tap on the ad or by a phone switching apps: the page offers "play" again.
+        if (++still === AD_PAUSED) wantPlay = false;
+      } else if (!ad && !moved && performance.now() - began >= patience) {
+        if (asked) setBlocked(true);
+        else if (own) own = wantPlay = false; // nothing came of it, so far: offer "play" again
       }
     }, 500);
   }
@@ -345,7 +376,8 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     cueStart = Math.max(0, Number(startSeconds) || 0);
     started = false;
     afterAd = null;
-    wantPlay = false;
+    own = wantPlay = false;
+    dropped = false;
     errored = false;
     hold = null;
     stopWatch();
@@ -356,6 +388,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   function cue(id, startSeconds = 0) {
     setVideo(id);
     reset(startSeconds);
+    cueingUntil = performance.now() + 2000;
     call(() => yt.cueVideoById({ videoId: id, startSeconds: cueStart }));
   }
 
@@ -389,6 +422,8 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   function play() {
     call(() => yt.playVideo()); // first, so the tap that asked for it still counts
     wantPlay = true;
+    own = false;
+    dropped = false;
     // After an error nothing is blocked: the video cannot play, and the page says so.
     if (!errored && code !== PS.PLAYING && code !== PS.BUFFERING) watchStart(true);
   }
@@ -413,12 +448,14 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     },
     play,
     pause() {
-      wantPlay = false;
-      stopWatch();
+      own = wantPlay = false;
+      dropped = true;
+      if (!ad) stopWatch(); // an ad is still watched: a tap on it may set it going again
       call(() => yt.pauseVideo());
     },
     stop() {
       reset(0);
+      dropped = true;
       call(() => yt.stopVideo());
     },
     seek,

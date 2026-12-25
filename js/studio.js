@@ -12,7 +12,7 @@ import { parseLrc, serializeLrc, splitPlainLyrics, formatClock } from './lrc.js'
 import { PS } from './player.js';
 import { loadDraft, saveDraft, clearDraft, lyricsPath } from './songs.js';
 import { store } from './store.js';
-import { $, $$, el, toast, clamp, isTypingTarget } from './ui.js';
+import { $, $$, el, toast, clamp, isTypingTarget, focusFirstShown, focusIsGone } from './ui.js';
 
 const RUN_UP = 3; // seconds of music before a line you are about to re-time
 const NUDGE = 0.1;
@@ -20,8 +20,10 @@ const UNDO_MAX = 100;
 const TEXT_SAVE_DELAY = 400; // ms after the last keystroke
 const CONFIRM_MIN = 500; // ms: a second press sooner than this is a double click, not an answer
 const CONFIRM_MAX = 4000;
+const LOADING_AFTER = 300; // ms before "loading" is worth a line; a quicker answer shows at once
 const DOWNLOAD_KEEP = 60000; // ms: a phone may sit on its download prompt for a while
 const TIME_TAG = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/; // the same shape js/lrc.js reads
+const WORD_TAG = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/;
 const round2 = (v) => Math.round(v * 100) / 100;
 
 const textKey = (id) => `draftText:${id}`; // step 1 text that has not been turned into lines yet
@@ -201,6 +203,7 @@ export class Studio {
 
     this.song = null;
     this.loading = false; // begin() was called and open() has not followed yet
+    this.loadingTimer = 0;
     this.published = []; // what every visitor sees, as studio lines
     this.publishedFailed = false;
     this.hasDraft = false;
@@ -213,6 +216,8 @@ export class Studio {
     this.rows = [];
     this.playingRow = -1;
     this.followed = -1;
+    this.arrivedAt = null; // where the player stood when the studio came on screen; null once the music has run here
+    this.publishedWords = false; // the published lyrics have a time for every word, which the studio does not keep
     this.lastKeyTap = -Infinity; // no key tap yet: the first click on the tap button must count
     this.pressHandled = false; // the pointerdown already did what the click after it would do
     this.pressSnap = null; // the undo entry of a line timed by the press still in progress
@@ -236,8 +241,8 @@ export class Studio {
     this.copyBtn = $('#saveCopy', root);
     this.resetBtn = $('#saveReset', root);
 
-    // Shown above the steps when the draft and the published lyrics have drifted apart.
-    this.noticeText = el('p');
+    // Shown above the steps while lyrics load, and when the draft and the published lyrics have drifted apart.
+    this.noticeText = el('p', { role: 'status' });
     this.noticeBtn = el('button', { type: 'button', class: 'btn btn--small' }, '게시된 가사로 다시 시작');
     this.notice = el('div', { class: 'studio__note' }, this.noticeText, this.noticeBtn);
     this.notice.hidden = true;
@@ -326,6 +331,14 @@ export class Studio {
     return Boolean(this.song) && !this.loading;
   }
 
+  /** The route has come to the studio. The song's published lyrics follow with open(). */
+  enter(song) {
+    const player = this.getPlayer();
+    this.arrivedAt = player ? player.time() : 0;
+    if (this.ready() && this.song.id === song.id) this.showStep(this.step); // as it was left, at once
+    else this.begin(song);
+  }
+
   /**
    * The route switched to the studio for a song whose lyrics are still on their way.
    * Until open() follows, the studio is empty and takes no input: the rows of the song
@@ -339,6 +352,7 @@ export class Studio {
     this.song = null;
     this.published = [];
     this.publishedFailed = false;
+    this.publishedWords = false;
     this.hasDraft = false;
     this.lines = [];
     this.cursor = 0;
@@ -350,7 +364,9 @@ export class Studio {
     this.textarea.disabled = true;
     this.root.setAttribute('aria-busy', 'true');
     this.pathHint.textContent = song ? lyricsPath(song) : '';
-    this.notice.hidden = true;
+    this.showNotice('');
+    clearTimeout(this.loadingTimer);
+    this.loadingTimer = setTimeout(() => this.showNotice('가사를 불러오는 중이에요. 잠시만 기다려 주세요.'), LOADING_AFTER);
     this.renderRows();
     this.paintCount();
     this.showStep('write');
@@ -363,20 +379,36 @@ export class Studio {
    */
   open(song, published) {
     this.saveText(); // a song opened straight over another one
-    this.disarm();
+    const again = this.ready() && this.song.id === song.id; // back from the stage or the song list
+    clearTimeout(this.loadingTimer);
     this.loading = false;
     this.song = song;
     this.published = studioLines(published);
     this.publishedFailed = Boolean(published && published.failed);
+    this.publishedWords = this.published.length > 0 && published.lines.some((l) => l.words);
 
     const draft = loadDraft(song.id);
     // Lines that never reached storage would be lost by reading storage again.
     const kept = this.unsaved && this.unsaved.id === song.id && this.unsaved.lines.length ? this.unsaved.lines : null;
     if (!kept) this.unsaved = null;
     this.hasDraft = Boolean(kept || draft);
-    if (kept) this.lines = kept;
-    else if (draft) this.lines = draft.lines;
-    else this.lines = copyLines(this.published);
+    const lines = kept || (draft ? draft.lines : copyLines(this.published));
+    // With the same lines as before the visitor carries on where they were: the step, the line that
+    // is next, what can still be undone. They may be in the middle of it, too: a slow answer gets
+    // here long after the studio is back on screen. (A draft changed in another tab, or lyrics
+    // published since, make it a fresh start.)
+    const resumed = again && JSON.stringify(lines) === JSON.stringify(this.lines);
+    if (!resumed) this.lines = lines;
+    // The published lyrics are this very draft, put online: from here on the draft is an edit
+    // of them, and only a later change to them is worth a word.
+    if (this.isPublished()) store.set(baseKey(song.id), fingerprint(this.published));
+    if (resumed) {
+      const said = this.noticeText.textContent;
+      this.paintNotice();
+      if (this.noticeText.textContent !== said) this.sayNotice();
+      return;
+    }
+    this.disarm();
 
     // Text that was typed in step 1 and never turned into lines comes back as it was left.
     const typed = store.get(textKey(song.id));
@@ -399,6 +431,13 @@ export class Studio {
     this.paintNotice();
     // Not setStep(): nothing was typed yet, so there is no text to read back and no draft to write.
     this.showStep(pending || !this.lines.length ? 'write' : 'sync');
+    this.sayNotice();
+  }
+
+  /** Does the song have lyrics to show, published or timed here? null when the published ones could not be looked up. */
+  hasLyrics() {
+    if (this.published.length || this.lines.some((l) => l.t != null)) return true;
+    return this.publishedFailed ? null : false;
   }
 
   /** The route is leaving the studio, or the page is being hidden: keep what was typed. */
@@ -407,8 +446,18 @@ export class Studio {
   }
 
   setStep(step, silent = false) {
-    if (!this.ready()) return;
-    if (this.step === 'write' && step !== 'write') this.applyText();
+    if (!this.ready()) {
+      if (this.loading && !silent) toast('가사를 불러오는 중이에요. 잠시만요.');
+      return;
+    }
+    if (this.step === 'write' && step !== 'write') {
+      if (this.emptied()) {
+        // Select all and cut, by a slip or to paste a new version: not a reason to lose the timing.
+        this.textarea.value = this.plainText();
+        this.paintCount();
+        if (!silent) toast('가사 칸이 비어 있어서 맞춰 둔 가사를 그대로 뒀어요. 지우려면 저장 단계에서 "이 곡의 초안 지우기"를 눌러 주세요.', 5000);
+      } else this.applyText();
+    }
     if (step !== 'write' && !this.lines.length) {
       if (!silent) toast('먼저 가사를 붙여 넣어 주세요.');
       step = 'write';
@@ -428,9 +477,15 @@ export class Studio {
     for (const pane of this.panes) pane.hidden = pane.dataset.step !== step;
     if (step === 'sync') {
       this.paintRows();
-      this.followRow(this.cursor < this.lines.length ? this.cursor : Math.max(0, this.playingRow), true);
+      this.followRow(Math.max(0, this.watchedRow()), true);
     }
     if (step === 'save') this.paintSummary();
+    // The button that led here went away with its step. Not into the text box, which would raise a
+    // phone's keyboard, and in the last step not onto a button, which one more Space would press.
+    if (focusIsGone()) {
+      const tab = this.tabs.find((t) => t.dataset.stepTab === step);
+      focusFirstShown([step === 'sync' ? this.tapBtn : step === 'save' ? this.summary : tab]);
+    }
   }
 
   /** Read the textarea into the line list, keeping times where the text is unchanged. */
@@ -438,6 +493,7 @@ export class Studio {
     const next = linesFromText(this.textarea.value, this.lines);
     const changed = JSON.stringify(next) !== JSON.stringify(this.lines);
     if (changed) this.lines = next;
+    if (WORD_TAG.test(this.textarea.value)) toast('낱말마다 붙은 시간은 빼고, 줄이 시작되는 시간만 가져왔어요.');
     // Show plain text again, so a pasted .lrc is imported once and not on every visit to this step.
     this.textarea.value = this.plainText();
     clearTimeout(this.textTimer);
@@ -453,6 +509,11 @@ export class Studio {
     }
   }
 
+  /** The text box holds no lyrics although there are lines with times. */
+  emptied() {
+    return !splitPlainLyrics(this.textarea.value).length && this.lines.some((l) => l.t != null);
+  }
+
   /** Step 1 text that has not become lines yet, under its own key. */
   saveText() {
     clearTimeout(this.textTimer);
@@ -460,7 +521,7 @@ export class Studio {
     this.textDirty = false;
     const key = textKey(this.song.id);
     const raw = this.textarea.value;
-    if (raw === this.plainText()) store.remove(key);
+    if (raw === this.plainText() || this.emptied()) store.remove(key);
     else if (!store.set(key, raw)) this.warnStorage();
   }
 
@@ -473,33 +534,45 @@ export class Studio {
     this.count.textContent = n ? `${n}줄` : '아직 비어 있어요';
   }
 
+  /** The published lyrics are this draft. A file saved from it holds its timed lines and nothing else. */
+  isPublished() {
+    if (!this.hasDraft || !this.published.length) return false;
+    const now = fingerprint(this.published);
+    return fingerprint(this.lines) === now || fingerprint(this.lines.filter((l) => l.t != null)) === now;
+  }
+
+  showNotice(message, canRestart = false) {
+    this.noticeText.textContent = message;
+    this.noticeBtn.hidden = !canRestart;
+    this.notice.hidden = !message;
+  }
+
+  /** A small screen has no room for the notice next to the line list (css/base.css): there it is said once. */
+  sayNotice() {
+    if (!this.notice.hidden && this.notice.offsetParent === null) toast(this.noticeText.textContent, 5000);
+  }
+
   /** Says so when the draft on this device is not what visitors see, or when that could not be checked. */
   paintNotice() {
     let message = '';
     let canRestart = false;
     if (this.publishedFailed) {
       message = this.hasDraft
-        ? '게시된 가사를 지금은 불러오지 못했어요. 이 기기에 저장된 초안을 보여 드려요.'
+        ? '게시된 가사를 지금은 불러오지 못했어요. 이 브라우저에 저장된 초안을 보여 드려요.'
         : '게시된 가사를 지금은 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.';
-    } else if (this.hasDraft && this.published.length) {
-      const now = fingerprint(this.published);
+    } else if (this.hasDraft && this.published.length && !this.isPublished()) {
       const base = store.get(baseKey(this.song.id));
-      // A file saved from this very draft holds its timed lines and nothing else.
-      const timed = this.lines.filter((l) => l.t != null);
-      const same = fingerprint(this.lines) === now || fingerprint(timed) === now;
-      // base === now: the draft differs only by edits made on top of what is still published.
-      if (!same && base !== now) {
+      // The same as now: the draft differs only by edits made on top of what is still published.
+      if (base !== fingerprint(this.published)) {
         // Without a base the draft is older than this check, and all that can be said is that the two differ.
         message =
           typeof base === 'string'
-            ? '초안을 만든 뒤에 게시된 가사가 바뀌었어요. 지금 보이는 건 이 기기에 저장된 초안이에요.'
-            : '지금 보이는 건 이 기기에 저장된 초안이에요. 게시된 가사와 내용이 달라요.';
+            ? '초안을 만든 뒤에 게시된 가사가 바뀌었어요. 지금 보이는 건 이 브라우저에 저장된 초안이에요.'
+            : '지금 보이는 건 이 브라우저에 저장된 초안이에요. 게시된 가사와 내용이 달라요.';
         canRestart = true;
       }
     }
-    this.noticeText.textContent = message;
-    this.noticeBtn.hidden = !canRestart;
-    this.notice.hidden = !message;
+    this.showNotice(message, canRestart);
   }
 
   /* ---------- helpers ---------- */
@@ -631,7 +704,18 @@ export class Studio {
     this.root.classList.toggle('is-done', done);
     this.tapLabel.textContent = done ? '끝! 저장하러 가기' : sounding ? '탭' : playing ? '잠시만요' : '재생하고 시작';
     this.tapBtn.classList.toggle('is-armed', !done && sounding);
-    this.followRow(done ? this.playingRow : this.cursor);
+    this.followRow(this.watchedRow());
+  }
+
+  /**
+   * The row to keep in view: the one the next tap will time, and with every line timed the one that
+   * is playing. A row being checked with "듣기" stays put while the music is around it, or its own
+   * nudge buttons would scroll away just when they are wanted.
+   */
+  watchedRow() {
+    if (this.cursor < this.lines.length) return this.cursor;
+    const checking = this.inspect >= 0 && this.playingRow >= this.inspect - 3 && this.playingRow <= this.inspect + 2;
+    return checking ? this.inspect : this.playingRow;
   }
 
   /** Keep a row comfortably in view inside the list. */
@@ -642,7 +726,8 @@ export class Studio {
     this.followed = index;
     const box = this.list;
     const target = row.li.offsetTop + row.li.offsetHeight / 2 - box.clientHeight * 0.4;
-    const top = clamp(target, 0, Math.max(0, box.scrollHeight - box.clientHeight));
+    // A row that is about as tall as the list shows its beginning: the line itself.
+    const top = clamp(Math.min(target, row.li.offsetTop), 0, Math.max(0, box.scrollHeight - box.clientHeight));
     if (typeof box.scrollTo === 'function') box.scrollTo({ top, behavior: immediate ? 'auto' : 'smooth' });
     else box.scrollTop = top;
   }
@@ -663,12 +748,14 @@ export class Studio {
       if (this.rows[this.playingRow]) this.rows[this.playingRow].li.classList.remove('is-playing');
       if (this.rows[playing]) this.rows[playing].li.classList.add('is-playing');
       this.playingRow = playing;
-      if (this.cursor >= this.lines.length) this.followRow(playing);
+      if (this.cursor >= this.lines.length) this.followRow(this.watchedRow());
     }
   }
 
   /** The player started or stopped: the tap button says what a press will do. */
   onPlayerState() {
+    const player = this.getPlayer();
+    if (player && player.isPlaying()) this.arrivedAt = null;
     if (this.step === 'sync') this.paintRows();
   }
 
@@ -694,7 +781,7 @@ export class Studio {
       return;
     }
     if (!player.isPlaying()) {
-      player.play(); // the first press only starts the music
+      this.startMusic(player); // the first press only starts the music
       return;
     }
     if (player.state() !== PS.PLAYING) {
@@ -703,6 +790,27 @@ export class Studio {
       return;
     }
     this.timeLine(player);
+  }
+
+  /**
+   * Starts the music for the line that is next. The player may still stand where the stage left it,
+   * at 0:00 after a reload with half the song timed, or after the last note: then it starts where
+   * that line can be heard coming. A position chosen here in the studio is left alone.
+   */
+  startMusic(player) {
+    const here = player.time();
+    const untouched = this.arrivedAt != null && Math.abs(here - this.arrivedAt) < 1;
+    this.arrivedAt = null;
+    const from = this.runUp(this.cursor);
+    if (player.state() === PS.ENDED || (untouched && Math.abs(from - here) >= 1)) player.playFrom(from);
+    else player.play();
+  }
+
+  /** Where the player has to be for a row to be heard coming. */
+  runUp(index) {
+    const line = this.lines[index];
+    const prev = this.prevTimed(index);
+    return line.t != null ? this.playerAt(line.t - RUN_UP) : prev ? this.playerAt(prev.t - 1) : 0;
   }
 
   /** @returns {boolean} true when the cursor line was given the current time */
@@ -715,8 +823,10 @@ export class Studio {
     }
     this.snapshot(true);
     const line = this.lines[this.cursor];
+    const next = this.nextTimed(this.cursor);
     line.t = now;
-    line.end = null;
+    // A break marked after this line stays, unless the line has moved past it or past the line after it.
+    if (line.end != null && (line.end <= now + 0.2 || (next && next.t <= now + 0.05))) line.end = null;
     if (prev && prev.end != null && prev.end >= now) prev.end = null;
     // Anything later that is now out of order has to be timed again.
     let dropped = 0;
@@ -758,10 +868,9 @@ export class Studio {
     if (index < 0 || index >= this.lines.length) return;
     this.cursor = index;
     this.inspect = -1;
-    const line = this.lines[index];
-    const prev = this.prevTimed(index);
+    this.arrivedAt = null; // the player is where this row wants it
     const player = this.getPlayer();
-    if (player) player.seek(line.t != null ? this.playerAt(line.t - RUN_UP) : prev ? this.playerAt(prev.t - 1) : 0);
+    if (player) player.seek(this.runUp(index));
     this.paintRows();
   }
 
@@ -788,10 +897,12 @@ export class Studio {
     }
     const prev = this.prevTimed(index);
     const next = this.nextTimed(index);
-    const lo = prev ? prev.t + 0.05 : 0;
-    const hi = next ? next.t - 0.05 : Infinity;
+    // Two lines closer together than 0.05 s are one line to the stage (js/lrc.js).
+    const lo = prev ? round2(prev.t + 0.06) : 0;
+    const hi = next ? round2(next.t - 0.06) : Infinity;
     const moved = clamp(round2(line.t + direction * NUDGE), lo, hi);
-    if (moved === line.t) return;
+    // Lines that share one time (two voices) are already past those limits: never the other way.
+    if ((moved - line.t) * direction <= 0) return;
     this.snapshot();
     line.t = moved;
     if (line.end != null && line.end <= line.t) line.end = null;
@@ -841,7 +952,8 @@ export class Studio {
   }
 
   paintSpeed(slow) {
-    this.speedBtn.textContent = slow ? '느리게 켜짐 · 0.75×' : '느리게 듣기';
+    // No longer than the other label, or the row of buttons breaks on a small phone.
+    this.speedBtn.textContent = slow ? '0.75× 켜짐' : '느리게 듣기';
     this.speedBtn.setAttribute('aria-pressed', slow ? 'true' : 'false');
   }
 
@@ -851,9 +963,13 @@ export class Studio {
     const total = this.lines.length;
     const timed = this.lines.filter((l) => l.t != null).length;
     const left = total - timed;
-    this.summary.textContent = left
-      ? `${total}줄 가운데 ${timed}줄을 맞췄어요. 남은 ${left}줄은 파일에 들어가지 않아요.`
-      : `${total}줄 모두 맞췄어요. 이제 저장만 하면 돼요.`;
+    const words = this.publishedWords
+      ? ' 지금 게시된 가사에는 낱말마다 시간이 있는데, 여기서 만든 파일에는 줄이 시작되는 시간만 들어가요.'
+      : '';
+    this.summary.textContent =
+      (left
+        ? `${total}줄 가운데 ${timed}줄을 맞췄어요. 남은 ${left}줄은 파일에 들어가지 않아요.`
+        : `${total}줄 모두 맞췄어요. 이제 저장만 하면 돼요.`) + words;
     this.root.classList.toggle('has-untimed', left > 0);
   }
 
@@ -1005,11 +1121,17 @@ export class Studio {
 
   /* ---------- keyboard ---------- */
 
-  /** @returns {boolean} true when the key was used (the caller prevents the default). */
-  handleKey(event) {
+  /**
+   * Space is the tap key even when a click has left the focus on some other button. Someone who
+   * has just gone to that button with Tab means the button.
+   * @param {boolean} [tabbed] Tab has moved the focus and nothing was pressed since
+   * @returns {boolean} true when the key was used (the caller prevents the default).
+   */
+  handleKey(event, tabbed = false) {
     if (!this.ready() || this.step !== 'sync' || isTypingTarget(event.target)) return false;
     const onOtherControl =
       event.target.closest && event.target.closest('button, a, summary') && event.target !== this.tapBtn;
+    if (tabbed && onOtherControl && event.key !== 'Backspace') return false;
     if (event.code === 'Space' || event.key === ' ' || (event.key === 'Enter' && !onOtherControl)) {
       if (event.key === 'Enter' && event.target !== this.tapBtn && event.target !== document.body) return false;
       if (!event.repeat) {

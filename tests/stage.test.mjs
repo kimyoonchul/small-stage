@@ -1,4 +1,4 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // js/stage.js against a very small DOM stand-in: just the calls the stage makes.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -367,4 +367,61 @@ test('the active line is put back when the rows change height', () => {
   assert.ok(after > before + 20);
   assert.ok(Math.abs(scroller.scrollTop - after) < 1, `at ${scroller.scrollTop}, wanted ${after}`);
   assert.equal(scroller.style.props['--panel-h'], `${PANEL}px`);
+});
+
+test('the keys that scroll the panel hold the view, and Space does not: it plays and pauses', () => {
+  const { stage, scroller } = makeStage(SONG, SONG_LENGTH);
+  play(stage, 14, 15);
+  scroller.dispatch('keydown', { key: ' ', code: 'Space' });
+  assert.equal(stage.followDue, false);
+  for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']) {
+    stage.followDue = false;
+    scroller.dispatch('keydown', { key });
+    assert.equal(stage.followDue, true, key);
+  }
+});
+
+test('in a short panel a line of several rows keeps its first row out of the fade', () => {
+  const { stage, scroller } = makeStage(SONG, SONG_LENGTH);
+  play(stage, 14, 15);
+  const li = stage.nodes[stage.active].li;
+  scroller.clientHeight = 200; // fades out above 34 px and below 152 px
+  li.offsetHeight = 60; // one row: still centred on the anchor
+  stage.follow(true);
+  assert.ok(Math.abs(scroller.scrollTop - (li.offsetTop + 30 - 72)) < 1);
+
+  li.offsetHeight = 110; // centred, its top would be at 17 px
+  stage.follow(true);
+  const top = li.offsetTop - scroller.scrollTop;
+  assert.ok(top > 20 && top < 34, `its box begins at ${top}, its text one padding lower`);
+  assert.equal(stage.tall, false);
+});
+
+test('a line taller than the panel is followed row by row while it is sung', () => {
+  const { stage, scroller } = makeStage(SONG, SONG_LENGTH);
+  play(stage, 14, 14.2);
+  const node = stage.nodes[stage.active];
+  scroller.clientHeight = 200;
+  // Two syllables on each row, 40 px a row, drawn at 0.95 of the full size for the moment.
+  const spans = node.spans.filter(Boolean);
+  const rows = Math.ceil(spans.length / 2);
+  node.li.offsetHeight = rows * 40 + 20;
+  const scale = 0.95;
+  node.li.getBoundingClientRect = () => ({ top: 500, height: node.li.offsetHeight * scale });
+  spans.forEach((span, i) => {
+    span.getBoundingClientRect = () => ({ bottom: 500 + (10 + (Math.floor(i / 2) + 1) * 40) * scale });
+  });
+  assert.ok(rows >= 3, 'the placeholder line is long enough for this test');
+  /** Where row `i` ends in the panel, once the view has come to rest. */
+  const rowEnd = (i) => node.li.offsetTop + 10 + (i + 1) * 40 - stage.goal;
+
+  if (rows === 3) node.li.offsetHeight = 190; // still more than fits
+  stage.follow(true);
+  assert.equal(stage.tall, true);
+  assert.ok(node.li.offsetTop - stage.goal > 20, 'it begins with its first row in the clear');
+
+  stage.filled = node.spans.lastIndexOf(spans[spans.length - 1]) + 1; // the last syllable is being sung
+  stage.follow(true);
+  assert.ok(rowEnd(rows - 1) <= 152.5, `the last row ends at ${rowEnd(rows - 1)}`);
+  assert.ok(Math.abs(scroller.scrollTop - stage.goal) < 1);
 });

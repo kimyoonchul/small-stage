@@ -12,10 +12,12 @@ import { store } from './store.js';
 const SONG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const LRCLIB_TTL = 7 * 24 * 60 * 60 * 1000;
+/** The timed lyrics of a song are a few thousand characters. More text than this would freeze the page. */
+const LRCLIB_MAX = 50000;
 /** A request that has not answered after this long (ms) counts as failed. */
 const FETCH_TIMEOUT = 8000;
 
-const SITE_DEFAULTS = { name: '작은 무대', wordmark: 'small stage', tagline: '', theme: '' };
+const SITE_DEFAULTS = { name: '작은 무대', wordmark: 'small stage', theme: '' };
 
 const text = (v) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
@@ -148,16 +150,23 @@ const FAILED = Symbol('failed');
 
 /** "Not there" is an answer; "try again later" and server trouble are not. */
 const isTemporary = (status) => status === 408 || status === 429 || status >= 500;
+/**
+ * LRCLIB says it has no such record with 404 (or 410). Any other refusal, a block page's 403 say,
+ * is about the visitor's connection and tells nothing about the lyrics.
+ */
+const isRefusal = (status) => status !== 404 && status !== 410;
 
 /**
+ * @param {string} url
+ * @param {(status:number)=>boolean} [saysNothing] which error statuses leave open whether the text exists
  * @returns {Promise<{body:string|null, failed:boolean}>} failed means nobody could say whether
- *   the text exists (timeout, network error, 408, 429, 5xx); a null body without it means absent.
+ *   the text exists (timeout, network error, one of those statuses); a null body without it means absent.
  */
-async function fetchText(url) {
+async function fetchText(url, saysNothing = isTemporary) {
   try {
     return await withTimeout(async (signal) => {
       const res = await fetch(url, { cache: 'no-cache', signal });
-      if (!res.ok) return { body: null, failed: isTemporary(res.status) };
+      if (!res.ok) return { body: null, failed: saysNothing(res.status) };
       return { body: await res.text(), failed: false };
     });
   } catch {
@@ -173,33 +182,43 @@ async function fromFile(song) {
   return parsed.lines.length ? { source: 'file', ...parsed } : null;
 }
 
+/**
+ * The lines in an LRCLIB text, or null when there are none or it is not a lyric sheet. One row may
+ * carry many time stamps and is drawn once for each, so the size of what would be drawn counts too.
+ */
+function readSynced(lrc) {
+  if (typeof lrc !== 'string' || lrc.length > LRCLIB_MAX) return null;
+  const parsed = parseLrc(lrc);
+  const drawn = parsed.lines.reduce((sum, line) => sum + line.text.length, 0);
+  return parsed.lines.length && drawn <= LRCLIB_MAX ? { source: 'lrclib', ...parsed } : null;
+}
+
 async function fromLrclib(song) {
   if (!song.lrclib) return null;
   const key = `lrclib:${song.lrclib}`;
   const cached = store.get(key);
-  let kept = null;
-  if (cached && typeof cached.lrc === 'string') {
-    const parsed = parseLrc(cached.lrc);
-    if (parsed.lines.length) kept = { source: 'lrclib', ...parsed };
-  }
+  const kept = cached ? readSynced(cached.lrc) : null;
   if (kept && Date.now() - (Number(cached.at) || 0) < LRCLIB_TTL) return kept;
 
-  const answer = await fetchText(`https://lrclib.net/api/get/${song.lrclib}`);
-  let failed = answer.failed;
-  if (answer.body) {
+  const answer = await fetchText(`https://lrclib.net/api/get/${song.lrclib}`, isRefusal);
+  if (answer.failed) return kept || FAILED; // an old copy beats nothing while LRCLIB cannot be reached
+  let lrc = null;
+  if (answer.body !== null) {
     try {
       const data = JSON.parse(answer.body);
-      const parsed = data && typeof data.syncedLyrics === 'string' ? parseLrc(data.syncedLyrics) : null;
-      if (parsed && parsed.lines.length) {
-        store.set(key, { at: Date.now(), lrc: data.syncedLyrics });
-        return { source: 'lrclib', ...parsed };
-      }
+      lrc = data && data.syncedLyrics;
     } catch {
-      failed = true; // not JSON: something other than LRCLIB answered, so treat it as unreachable
+      return kept || FAILED; // not JSON: something other than LRCLIB answered, so it counts as unreachable
     }
   }
-  // An old copy beats nothing when LRCLIB cannot be reached.
-  return kept || (failed ? FAILED : null);
+  const lyrics = readSynced(lrc);
+  if (lyrics) {
+    store.set(key, { at: Date.now(), lrc });
+    return lyrics;
+  }
+  // LRCLIB itself says that it has no timed lyrics here (any more), so an old copy goes too.
+  store.remove(key);
+  return null;
 }
 
 function fromDraft(song) {

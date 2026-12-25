@@ -64,6 +64,10 @@ for (const host of ['127.0.0.1', '::1']) {
       console.error(`Could not start on port ${PORT}: ${err.message}`);
       process.exit(1);
     }
+    // A machine without IPv6 is fine. Another program on this port is not: "localhost" may lead there.
+    if (err.code === 'EADDRINUSE') {
+      console.warn(`Port ${PORT} is also used by another program. Open http://127.0.0.1:${PORT} instead of localhost.`);
+    }
   });
   server.listen(PORT, host, () => {
     if (!announced) {

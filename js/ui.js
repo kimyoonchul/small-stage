@@ -36,6 +36,7 @@ export function setIcon(svg, name) {
   if (use) use.setAttribute('href', `#i-${name}`);
 }
 
+const TOAST_FADE = 400; // ms: a little longer than the fade in css/base.css
 let toastTimer = 0;
 export function toast(message, ms = 2800) {
   const node = $('#toast');
@@ -43,7 +44,29 @@ export function toast(message, ms = 2800) {
   node.textContent = message;
   node.classList.add('is-on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.remove('is-on'), ms);
+  toastTimer = setTimeout(() => {
+    node.classList.remove('is-on');
+    // Faded out it is still in the page, where a screen reader would come across an old message.
+    toastTimer = setTimeout(() => (node.textContent = ''), TOAST_FADE);
+  }, ms);
+}
+
+/** Moves the focus to the first of these that is on screen (a layout may hide some of them). */
+export function focusFirstShown(nodes) {
+  for (const node of nodes) {
+    if (!node || !node.getClientRects().length) continue;
+    node.focus({ preventScroll: true });
+    if (document.activeElement === node) return;
+  }
+}
+
+/**
+ * True right after a change of screen that took the focused control with it. The browser would
+ * drop the focus to the top of the page, and someone on a keyboard would have to start over.
+ */
+export function focusIsGone() {
+  const node = document.activeElement;
+  return Boolean(node && node !== document.body && !node.getClientRects().length);
 }
 
 /** On a dialog that had to be opened without showModal(): no top layer and no ::backdrop there. */

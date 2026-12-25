@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>작은 무대 · small stage</title>
   <meta name="description" content="우리끼리 부르는 작은 노래방. 곡을 고르고, 차오르는 가사를 따라 불러 보세요.">
-  <meta name="theme-color" content="#f4ede6">
+  <meta name="theme-color" content="#f4ede8">
   <!-- The YouTube player identifies the page it is embedded in by its referrer. Do not tighten this. -->
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:type" content="website">
@@ -100,7 +100,7 @@
     <main class="view home" id="viewHome">
       <section class="hero">
         <p class="eyebrow"><span class="js-sitename">작은 무대</span> <span class="eyebrow__dot" aria-hidden="true"></span> 우리끼리 노래방</p>
-        <h1 class="hero__title">오늘은 어떤 노래를 <br>불러 볼까요<span class="hero__mark" aria-hidden="true">?</span></h1>
+        <h1 class="hero__title" tabindex="-1">오늘은 어떤 노래를 <br>불러 볼까요<span class="hero__mark" aria-hidden="true">?</span></h1>
         <p class="hero__sub">곡을 고르면 가사가 노래를 따라 차올라요. 작게 불러도 괜찮아요, 여긴 우리끼리니까.</p>
       </section>
 
@@ -114,7 +114,7 @@
 
       <footer class="homefoot">
         <p>노래는 YouTube 공식 음원 영상을 YouTube 플레이어로 재생해요. 재생에는 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube 서비스 약관</a>과 <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google 개인정보처리방침</a>이 적용돼요.</p>
-        <p>테마, 가사 크기, 싱크 초안은 이 기기의 브라우저에만 저장돼요.</p>
+        <p>테마, 가사 크기, 티켓에 적은 이름, 부른 횟수, 싱크 초안은 이 브라우저에만 저장돼요.</p>
       </footer>
     </main>
 
@@ -167,7 +167,7 @@
         </div>
         <div class="stageempty" id="stageEmpty" hidden>
           <p class="eyebrow">lyrics coming soon</p>
-          <h2 class="stageempty__title">가사는 아직 준비 중이에요</h2>
+          <h2 class="stageempty__title" tabindex="-1">가사는 아직 준비 중이에요</h2>
           <p class="stageempty__text">노래는 지금도 들을 수 있어요. 가사가 들어오면 이 자리에서 노래를 따라 차올라요.</p>
           <div class="stageempty__actions">
             <a class="btn btn--primary" id="emptySample" href="#/">예시로 화면 미리 보기</a>
@@ -176,7 +176,7 @@
         </div>
         <!-- Not the same as "no lyrics yet": they may well exist, the request just did not get through. -->
         <div class="stageempty" id="stageFailed" hidden>
-          <h2 class="stageempty__title">가사를 불러오지 못했어요</h2>
+          <h2 class="stageempty__title" tabindex="-1">가사를 불러오지 못했어요</h2>
           <p class="stageempty__text">연결이 잠시 불안정한 것 같아요. 노래는 그대로 들을 수 있어요.</p>
           <div class="stageempty__actions">
             <button class="btn btn--primary" id="lyricsRetry" type="button">다시 시도</button>
@@ -186,7 +186,7 @@
 
       <section class="panel studio" id="studioPanel" aria-label="싱크 스튜디오" data-step="write" hidden>
         <header class="studio__head">
-          <h2 class="studio__title">싱크 스튜디오</h2>
+          <h2 class="studio__title" tabindex="-1">싱크 스튜디오</h2>
           <div class="steps" role="group" aria-label="단계">
             <button class="steps__tab" type="button" data-step-tab="write" aria-current="step"><span class="steps__n">1</span>가사</button>
             <button class="steps__tab" type="button" data-step-tab="sync"><span class="steps__n">2</span>싱크</button>
@@ -222,7 +222,7 @@
         </div>
 
         <div class="studio__pane" data-step="save" hidden>
-          <p class="studio__summary" id="saveSummary"></p>
+          <p class="studio__summary" id="saveSummary" tabindex="-1"></p>
           <div class="studio__actions">
             <button class="btn btn--primary" id="savePreview" type="button">
               <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg>무대에서 미리 보기
@@ -240,7 +240,7 @@
             <button class="btn btn--small btn--ghost" id="shiftLater" type="button" aria-label="모든 줄을 0.1초 늦추기">+0.1초</button>
           </div>
           <div class="studio__note">
-            <p><strong>모두에게 보이게 하려면</strong> 저장한 파일을 사이트 폴더의 <code id="savePath">lyrics/</code> 자리에 넣고 다시 배포하세요. 그 전까지 초안은 이 기기에서만 보여요. 사이트를 관리하지 않는다면 저장한 파일을 사이트 주인에게 보내 주세요.</p>
+            <p><strong>모두에게 보이게 하려면</strong> 저장한 파일을 사이트 폴더의 <code id="savePath">lyrics/</code> 자리에 넣고 다시 배포하세요. 그 전까지 초안은 이 브라우저에서만 보여요. 사이트를 관리하지 않는다면 저장한 파일을 사이트 주인에게 보내 주세요.</p>
           </div>
           <button class="btn btn--small btn--quiet" id="saveReset" type="button">이 곡의 초안 지우기</button>
         </div>
@@ -249,9 +249,9 @@
       <div class="transport" id="transport">
         <div class="tuner" id="tuner" hidden>
           <span class="tuner__label">가사 싱크</span>
-          <button class="btn btn--small btn--ghost" type="button" data-shift="-0.1" aria-label="가사를 0.1초 늦게">가사 늦게</button>
+          <button class="btn btn--small btn--ghost" type="button" data-shift="-0.1" aria-label="가사를 0.1초 늦게"><span class="tuner__word">가사 </span>늦게</button>
           <output class="tuner__value" id="shiftValue" aria-live="polite">0.0초</output>
-          <button class="btn btn--small btn--ghost" type="button" data-shift="0.1" aria-label="가사를 0.1초 빠르게">가사 빠르게</button>
+          <button class="btn btn--small btn--ghost" type="button" data-shift="0.1" aria-label="가사를 0.1초 빠르게"><span class="tuner__word">가사 </span>빠르게</button>
           <button class="btn btn--small btn--quiet" id="shiftReset" type="button" disabled>원래대로</button>
         </div>
         <div class="transport__seek">

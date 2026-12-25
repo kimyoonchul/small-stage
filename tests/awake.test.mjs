@@ -1,4 +1,4 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // js/awake.js: one wake lock at a time, however often and however quickly it is asked for.
 import test from 'node:test';
 import assert from 'node:assert/strict';

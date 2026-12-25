@@ -19,7 +19,21 @@ import { initThemes, useSiteTheme } from './themes.js';
 import { readShift, packShift, tidyShift } from './tuner.js';
 import { createPlayedClock, sangItThrough } from './played.js';
 import { createAwake } from './awake.js';
-import { $, $$, el, icon, setIcon, toast, openDialog, closeDialog, wireDialog, clamp, isTypingTarget } from './ui.js';
+import {
+  $,
+  $$,
+  el,
+  icon,
+  setIcon,
+  toast,
+  focusFirstShown,
+  focusIsGone,
+  openDialog,
+  closeDialog,
+  wireDialog,
+  clamp,
+  isTypingTarget,
+} from './ui.js';
 
 const els = {
   app: $('#app'),
@@ -28,6 +42,7 @@ const els = {
   deck: $('#deck'),
   songList: $('#songList'),
   songCount: $('#songCount'),
+  heroTitle: $('.hero__title'),
   playerFrame: $('#playerFrame'),
   tapHint: $('#tapHint'),
   adNote: $('#adNote'),
@@ -41,6 +56,7 @@ const els = {
   trackOnly: $('#trackOnly'),
   stagePanel: $('#stagePanel'),
   studioPanel: $('#studioPanel'),
+  studioTitle: $('.studio__title'),
   lyrics: $('#lyrics'),
   lyricsList: $('#lyricsList'),
   lyricsLoading: $('#lyricsLoading'),
@@ -52,7 +68,9 @@ const els = {
   stageNoticeText: $('#stageNoticeText'),
   stageNoticeLink: $('#stageNoticeLink'),
   stageEmpty: $('#stageEmpty'),
+  emptyTitle: $('#stageEmpty .stageempty__title'),
   stageFailed: $('#stageFailed'),
+  failedTitle: $('#stageFailed .stageempty__title'),
   lyricsRetry: $('#lyricsRetry'),
   emptySample: $('#emptySample'),
   emptyStudio: $('#emptyStudio'),
@@ -98,13 +116,15 @@ const state = {
   playerLoading: false,
   wantVideo: null,
   userShift: 0,
+  firstLine: null, // when the song's first lyric line begins; the tuner value belongs to it
   wantDraft: false, // the link asked for this browser's draft (?draft=1)
   preview: false, // ...and the draft is what the stage shows: a preview of studio work
   sample: false,
   lyricsFor: null, // { id, has }: whether a song has lyrics of its own; has is null when that could not be found out
   lyricsBusy: false, // a lyric request for the stage is under way
   keepPlaying: false,
-  scrubbing: false,
+  scrubbing: false, // the seek bar is being held
+  endHeld: false, // ...and the song came to its end meanwhile
   shownSecond: -1,
   shownTotal: -1,
   shownActive: null, // the face the play button shows now
@@ -172,11 +192,18 @@ function route() {
   const target = parseRoute();
   const token = ++state.nav;
   endLyricsLoad(); // a request for the screen being left paints nothing any more
-  if (state.view === 'studio') studio.leave(); // text typed a moment ago is saved before the screen changes
+  if (state.view === 'studio') {
+    studio.leave(); // text typed a moment ago is saved before the screen changes
+    noteStudioWork();
+  }
   closeDialog(els.ending);
   closeDialog(els.sheetMore);
+  state.endHeld = false;
+  let landing;
   if (target.view === 'home') {
+    const left = cards.find((card) => card.song === state.song);
     showHome();
+    landing = [left && left.link, els.heroTitle];
   } else {
     const song = state.songs.find((s) => s.id === target.songId);
     if (!song) {
@@ -185,7 +212,9 @@ function route() {
       return;
     }
     showPlay(target.view, song, target.params, token);
+    landing = target.view === 'studio' ? [els.studioTitle] : [els.npTitle, els.introTitle, els.deck];
   }
+  if (focusIsGone()) focusFirstShown(landing);
   state.routed = true;
 }
 
@@ -226,6 +255,7 @@ async function showPlay(view, song, params, token) {
   if (songChanged) {
     state.song = song;
     state.track = pickTrack(song);
+    state.firstLine = null;
     state.userShift = savedShift(song);
     state.preview = false;
     stage.clear();
@@ -265,17 +295,20 @@ async function showPlay(view, song, params, token) {
     await loadStage(song, token);
   } else {
     // Until the lyrics are here the studio must not show, time or save the song before this one.
-    if (!studio.song || studio.song.id !== song.id) studio.begin(song);
+    studio.enter(song);
     const published = await loadPublishedLyrics(song);
     if (token !== state.nav) return;
     // A load that failed goes in as it came: the studio has its own notice for it.
     studio.open(song, published);
-    const draft = loadDraft(song.id);
-    const mine = Boolean(draft && draft.lines.some((line) => line.t != null));
-    const theirs = Boolean(published && published.lines.length);
-    noteLyrics(song, theirs || mine ? true : published && published.failed ? null : false);
-    paintMoreLinks(view, song);
+    noteStudioWork();
   }
+}
+
+/** Lines timed in the studio count as the song's lyrics from then on: the menu stops offering the example. */
+function noteStudioWork() {
+  if (state.view !== 'studio' || !state.song || !studio.ready()) return;
+  noteLyrics(state.song, studio.hasLyrics());
+  paintMoreLinks(state.view, state.song);
 }
 
 function pickTrack(song) {
@@ -283,18 +316,9 @@ function pickTrack(song) {
   return saved && song.tracks[saved] ? saved : defaultTrack(song);
 }
 
-/** Moves the focus to the first of these that is on screen (a layout may hide some of them). */
-function focusFirstShown(nodes) {
-  for (const node of nodes) {
-    if (!node || !node.getClientRects().length) continue;
-    node.focus({ preventScroll: true });
-    if (document.activeElement === node) return;
-  }
-}
-
 /* ---------- home ---------- */
 
-/** One entry per song card: { song, chip, asked, published }. published stays null until the probe has answered. */
+/** One entry per song card: { song, link, chip, asked, published }. published stays null until the probe has answered. */
 const cards = [];
 
 /** "가사 준비 중", or "내 초안 있음" when this browser holds a draft. Only once it is known that nothing is published. */
@@ -338,26 +362,22 @@ function renderHome() {
       width: '320',
       height: '180',
     });
-    const item = el(
-      'li',
-      {},
+    const link = el(
+      'a',
+      { class: 'songcard', href: `#/s/${song.id}` },
+      el('span', { class: 'songcard__no', 'aria-hidden': 'true', text: String(i + 1).padStart(2, '0') }),
+      el('span', { class: 'songcard__cover' }, cover),
       el(
-        'a',
-        { class: 'songcard', href: `#/s/${song.id}` },
-        el('span', { class: 'songcard__no', 'aria-hidden': 'true', text: String(i + 1).padStart(2, '0') }),
-        el('span', { class: 'songcard__cover' }, cover),
-        el(
-          'span',
-          { class: 'songcard__body' },
-          el('span', { class: 'songcard__title', text: song.title }),
-          el('span', { class: 'songcard__artist', text: song.artist }),
-          chips,
-        ),
-        el('span', { class: 'songcard__go', 'aria-hidden': 'true' }, icon('arrow')),
+        'span',
+        { class: 'songcard__body' },
+        el('span', { class: 'songcard__title', text: song.title }),
+        el('span', { class: 'songcard__artist', text: song.artist }),
+        chips,
       ),
+      el('span', { class: 'songcard__go', 'aria-hidden': 'true' }, icon('arrow')),
     );
-    cards.push({ song, chip, asked: false, published: null });
-    return item;
+    cards.push({ song, link, chip, asked: false, published: null });
+    return el('li', {}, link);
   });
   els.songList.replaceChildren(...items);
 }
@@ -438,12 +458,15 @@ function showStagePanel(which) {
   els.lyrics.hidden = which !== 'lyrics';
   els.stageEmpty.hidden = which !== 'empty';
   els.stageFailed.hidden = which !== 'failed';
+  // The button that asked for this may have gone with its panel ("예시로 화면 미리 보기", "다시 시도").
+  if (focusIsGone()) focusFirstShown([els.lyrics, els.emptyTitle, els.failedTitle]);
 }
 
 function beginLyricsLoad() {
   clearTimeout(loadingTimer);
   state.lyricsBusy = true;
-  els.lyricsRetry.disabled = true;
+  // Not the disabled attribute: a button that is switched off loses the focus.
+  els.lyricsRetry.setAttribute('aria-disabled', 'true');
   loadingTimer = setTimeout(() => {
     // Slow enough to say so. What the panel showed until now belonged to the request before.
     stage.clear();
@@ -457,7 +480,7 @@ function endLyricsLoad() {
   clearTimeout(loadingTimer);
   state.lyricsBusy = false;
   els.lyricsLoading.hidden = true;
-  els.lyricsRetry.disabled = false;
+  els.lyricsRetry.removeAttribute('aria-disabled');
 }
 
 /** true or false once a song's own lyrics have been looked for; null while that is not known. */
@@ -503,6 +526,11 @@ function paintStageLyrics(song, result) {
   const has = result.lines.length > 0;
   // A "?draft=1" link opened where there is no draft shows the published lyrics: an ordinary visit.
   state.preview = state.wantDraft && result.source === 'draft';
+  if (has && result.source !== 'sample' && !state.preview) {
+    // Now that the lines are here it shows whether the tuner value was found for these.
+    state.firstLine = result.lines[0].t;
+    state.userShift = savedShift(song);
+  }
   paintShift();
   if (state.preview) setTuner(false);
 
@@ -524,7 +552,7 @@ function paintStageLyrics(song, result) {
 function paintStageNotice(song, source) {
   const studioLink = `#/studio/${song.id}`;
   let notice = null;
-  if (source === 'draft') notice = ['이 기기에만 저장된 초안이에요.', '스튜디오로', studioLink];
+  if (source === 'draft') notice = ['이 브라우저에만 저장된 초안이에요.', '스튜디오로', studioLink];
   else if (source === 'sample') {
     // On a song that has lyrics the way out is back to them, not into the studio.
     notice =
@@ -550,7 +578,8 @@ function paintMoreLinks(view, song) {
   // not known yet) it would only replace them, and it is no use while it is already showing.
   els.moreSample.hidden = knownLyrics(song) !== false || (view === 'stage' && state.sample);
   els.moreYoutube.href = watchUrl(song);
-  els.moreExternal.hidden = !IN_KAKAOTALK;
+  // Not in the studio: the draft stays behind in this browser, and over there it would look lost.
+  els.moreExternal.hidden = !IN_KAKAOTALK || view === 'studio';
   if (IN_KAKAOTALK) {
     els.moreExternal.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(songLink(song))}`;
   }
@@ -643,6 +672,7 @@ function showPlayerError(message) {
 
 function hidePlayerError() {
   els.playerError.hidden = true;
+  if (focusIsGone()) focusFirstShown([els.btnPlay]);
 }
 
 function onPlayerState(code) {
@@ -653,6 +683,11 @@ function onPlayerState(code) {
     const t = code === PS.ENDED ? Math.max(player.time(), totalSeconds()) : player.time();
     played.sample(t, code === PS.PLAYING, performance.now(), player.rate());
   }
+  // A click on the video itself leaves the keyboard inside it, where Space and the arrow keys do
+  // nothing (measured). Someone who went there with Tab stays: the video's buttons are theirs.
+  const focused = document.activeElement;
+  if (focused && focused.tagName === 'IFRAME' && !state.inVideoByTab) focused.blur();
+
   const playing = code === PS.PLAYING || code === PS.BUFFERING;
   root.classList.toggle('is-playing', playing);
   paintPlayButton();
@@ -667,12 +702,14 @@ function onEnded() {
   if (state.view !== 'stage' || !state.song) return;
   // Only the song itself ending counts, never something that ran in front of it.
   if (!state.player || !state.player.hasStarted()) return;
-  if (state.preview) {
-    toast('미리 보기가 끝났어요.');
+  if (state.scrubbing) {
+    // The seek bar is in the visitor's hand, on the way to another moment of the song: a ticket
+    // would open under the finger. Letting go of the bar decides (see wire()).
+    state.endHeld = true;
     return;
   }
-  if (state.sample) return;
-  showEnding();
+  if (state.preview) toast('미리 보기가 끝났어요.');
+  else if (!state.sample) showEnding();
   played.reset(); // the next run through is counted on its own
 }
 
@@ -724,7 +761,10 @@ function seekTo(seconds) {
 }
 
 function seekBy(delta) {
-  if (state.player) seekTo(state.player.time() + delta);
+  const player = state.player;
+  // Past the last note there is nothing to skip to; it would only play the end and print the ticket again.
+  if (!player || (delta > 0 && player.state() === PS.ENDED)) return;
+  seekTo(player.time() + delta);
 }
 
 function restart() {
@@ -737,7 +777,7 @@ function restart() {
 /* ---------- transport ---------- */
 
 function paintSeekFill(seconds, total) {
-  els.seekbar.style.setProperty('--fill', total > 0 ? `${clamp(seconds / total, 0, 1) * 100}%` : '0%');
+  els.seekbar.style.setProperty('--played', total > 0 ? String(clamp(seconds / total, 0, 1)) : '0');
 }
 
 function resetTransport(song) {
@@ -752,11 +792,14 @@ function resetTransport(song) {
 
 const shiftKey = (song) => `shift:${song.id}`;
 
-/** The tuner value kept for a song, unless its offset in data/songs.json has changed since. */
+/** The tuner value kept for a song, unless its offset in data/songs.json or its lyrics have been re-timed since. */
 function savedShift(song) {
   const saved = store.get(shiftKey(song));
-  const shift = readShift(saved, song.offset);
-  if (saved != null && shift === 0) store.remove(shiftKey(song)); // stale: it must not come back later
+  if (saved == null) return 0;
+  const shift = readShift(saved, song.offset, state.firstLine);
+  const packed = packShift(shift, song.offset, state.firstLine);
+  if (!packed) store.remove(shiftKey(song)); // stale: it must not come back later
+  else if (state.firstLine != null && saved.first !== state.firstLine) store.set(shiftKey(song), packed); // tied to these lines now
   return shift;
 }
 
@@ -784,7 +827,7 @@ function paintShift() {
 function setShift(value) {
   if (!state.song || state.preview) return;
   state.userShift = tidyShift(value);
-  const packed = packShift(state.userShift, state.song.offset);
+  const packed = packShift(state.userShift, state.song.offset, state.firstLine);
   if (packed) store.set(shiftKey(state.song), packed);
   else store.remove(shiftKey(state.song));
   paintShift();
@@ -827,6 +870,30 @@ function frame() {
 
 /* ---------- ending ---------- */
 
+/**
+ * Two things about the ticket that depend on the fonts of the theme and on the visitor's text size:
+ * a long name is set smaller, so that all of it is on the picture people send each other, and the
+ * notches sit on the dashed line.
+ */
+function fitTicket() {
+  const { ticket, ticketName } = els;
+  // While it is typed in the name keeps its size: iPhones zoom in on a field with small text.
+  ticketName.style.fontSize = '';
+  if (document.activeElement !== ticketName && ticketName.clientWidth) {
+    const style = getComputedStyle(ticketName);
+    const size = parseFloat(style.fontSize);
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = `${style.fontStyle} ${style.fontWeight} ${size}px ${style.fontFamily}`;
+    const needs = pen.measureText(ticketName.value).width + ticketName.value.length * (parseFloat(style.letterSpacing) || 0) + 2;
+    if (needs > ticketName.clientWidth) {
+      ticketName.style.fontSize = `${Math.max(size * 0.6, (size * ticketName.clientWidth) / needs).toFixed(1)}px`;
+    }
+  }
+  const tear = $('.ticket__tear', ticket);
+  const below = ticket.offsetHeight - tear.offsetTop - tear.offsetHeight / 2;
+  if (below > 0) ticket.style.setProperty('--tear', `calc(100% - ${below}px)`);
+}
+
 function showEnding() {
   const song = state.song;
   const total = totalSeconds();
@@ -843,10 +910,12 @@ function showEnding() {
   els.ticketTime.textContent = formatClock(total);
   els.ticketStamp.textContent = sangItThrough(played.seconds(), total) ? '완창' : '참 잘했어요';
   els.ticketName.value = store.get('name', '') || '';
+  els.ticketName.style.fontSize = '';
   // A sheet that was open would still be there, underneath, when the ticket is closed.
   closeDialog(els.sheetMore);
   closeDialog($('#sheetTheme'));
   openDialog(els.ending);
+  fitTicket();
   // The ticket takes the focus, not the name field (a phone would raise its keyboard over the
   // ticket) and not a button (a Space or Enter still held from the song would press it).
   els.ticket.focus({ preventScroll: true });
@@ -900,10 +969,18 @@ function wire() {
     state.scrubbing = true;
   });
   els.seekbar.addEventListener('change', () => {
-    seekTo(Number(els.seekbar.value));
     state.scrubbing = false;
+    state.endHeld = false; // the song goes on from where the bar was let go
+    seekTo(Number(els.seekbar.value));
   });
-  const endScrub = () => setTimeout(() => (state.scrubbing = false), 80);
+  const endScrub = () =>
+    setTimeout(() => {
+      state.scrubbing = false;
+      if (!state.endHeld) return;
+      // The song ended under the finger and the bar was let go where it was: that was the end after all.
+      state.endHeld = false;
+      onEnded();
+    }, 80);
   els.seekbar.addEventListener('pointerup', endScrub);
   els.seekbar.addEventListener('pointercancel', endScrub);
   els.seekbar.addEventListener('blur', endScrub);
@@ -944,13 +1021,14 @@ function wire() {
     // Failed again. Offline that takes no time at all and the panel looks exactly as before,
     // so say that the press was heard.
     toast('아직 가사를 불러오지 못했어요. 잠시 뒤에 다시 시도해 주세요.');
-    // The button was disabled while the request ran, and a disabled button may lose the focus.
-    if (document.activeElement === document.body) els.lyricsRetry.focus();
   });
 
   // "more" sheet
   wireDialog(els.sheetMore);
-  els.btnMore.addEventListener('click', () => openDialog(els.sheetMore));
+  els.btnMore.addEventListener('click', () => {
+    noteStudioWork();
+    openDialog(els.sheetMore);
+  });
   for (const link of $$('a', els.sheetMore)) link.addEventListener('click', () => closeDialog(els.sheetMore));
   els.moreCopy.addEventListener('click', async () => {
     closeDialog(els.sheetMore);
@@ -982,6 +1060,11 @@ function wire() {
     restart();
   });
   els.ticketName.addEventListener('input', () => store.set('name', els.ticketName.value.slice(0, 12)));
+  els.ticketName.addEventListener('focus', fitTicket);
+  els.ticketName.addEventListener('blur', fitTicket);
+  window.addEventListener('resize', () => {
+    if (els.ending.hasAttribute('open')) fitTicket();
+  });
   // "Done" on a phone keyboard: put the keyboard away so the ticket can be captured.
   els.ticketName.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) els.ticketName.blur();
@@ -989,15 +1072,34 @@ function wire() {
 
   const isSpace = (event) => event.code === 'Space' || event.key === ' ';
   let spaceUsed = false; // the Space that is down right now was taken as a shortcut
+  // Tab has just moved the focus: the next Space or Enter is meant for the control it went to.
+  // After that Space is the studio's tap key again, except on the buttons one presses several times.
+  const PRESS_AGAIN = '[data-tool], #tapUndo, #btnBack, #btnFwd';
+  let tabbed = false;
+  let tabAt = -Infinity;
+  document.addEventListener('pointerdown', () => (tabbed = false), true);
+  // The page is left for the video (or for another window): with Tab, or with a click on it?
+  window.addEventListener('blur', (event) => {
+    state.inVideoByTab = event.timeStamp - tabAt < 300;
+  });
 
   document.addEventListener('keydown', (event) => {
-    if (isSpace(event) && !event.repeat) spaceUsed = false;
+    if (event.key === 'Tab') {
+      tabbed = true;
+      tabAt = event.timeStamp;
+    }
+    if (isSpace(event)) {
+      if (!event.repeat) spaceUsed = false;
+      else if (!spaceUsed) return; // held down on a control, which gets its click when the key comes up
+    }
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     if (document.querySelector('dialog[open]')) return;
     if (state.view === 'studio') {
-      if (studio.handleKey(event)) {
+      if (studio.handleKey(event, tabbed)) {
         event.preventDefault();
         if (isSpace(event)) spaceUsed = true;
+      } else if (isSpace(event) || event.key === 'Enter') {
+        tabbed = tabbed && Boolean(event.target.closest && event.target.closest(PRESS_AGAIN));
       }
       return;
     }
@@ -1038,7 +1140,6 @@ function wire() {
 function applySite(site) {
   for (const node of $$('.js-wordmark')) node.textContent = site.wordmark;
   for (const node of $$('.js-sitename')) node.textContent = site.name;
-  for (const node of $$('.js-tagline')) node.textContent = site.tagline;
 }
 
 async function boot() {

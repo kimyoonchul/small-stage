@@ -3,7 +3,8 @@
 //
 //   node tools/add-song.mjs <youtube url or id> [options]
 //
-//   --mr <url>       an instrumental version of the same song (same length), offered as "MR"
+//   --mr <url>       an instrumental version of the same song (same length), offered as "MR";
+//                    on its own, without the first address, the song has only this version
 //   --vocal          the video is the original with vocals, even if its title reads like an instrumental
 //   --id <slug>      id used in links and for lyrics/<id>.lrc (default: from a Latin title, else the video id)
 //   --lrclib <id>    use this LRCLIB record for the lyrics (when the automatic lookup misses it)
@@ -16,6 +17,7 @@
 // if not, time the lyrics in the site's sync studio and put the file in lyrics/.
 // Releases are sometimes filed on LRCLIB under an English title; search lrclib.net by hand
 // and pass the record number with --lrclib when that happens.
+import { realpathSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -171,15 +173,20 @@ async function lookUpVideo(id) {
   return info;
 }
 
-/** Does this LRCLIB record exist, with timed lyrics? Returns a short description or null. */
-async function checkLrclibRecord(id) {
+/** The length of the LRCLIB record the owner named. Throws when it is not there or has no timed lyrics. */
+async function checkLrclibRecord(number) {
+  const wanted = Number(number);
+  if (!Number.isInteger(wanted) || wanted <= 0) throw new Error(`--lrclib 뒤에는 기록 번호를 숫자로 적어 주세요. 받은 값: "${number}"`);
+  let res;
   try {
-    const res = await getJson(`https://lrclib.net/api/get/${id}`);
-    if (!res.ok || !res.data || !res.data.syncedLyrics) return null;
-    return { id: res.data.id, trackName: res.data.trackName, artistName: res.data.artistName, duration: res.data.duration };
+    res = await getJson(`https://lrclib.net/api/get/${wanted}`);
   } catch {
-    return null;
+    res = { ok: false, status: 0, data: null };
   }
+  if (res.status === 404) throw new Error(`LRCLIB에 ${wanted}번 기록이 없어요.`);
+  if (!res.ok) throw new Error('지금은 LRCLIB에 연결할 수 없어서 기록을 확인하지 못했어요. 잠시 뒤에 다시 해 주세요.');
+  if (!res.data || !res.data.syncedLyrics) throw new Error(`LRCLIB ${wanted}번 기록에는 싱크 가사가 들어 있지 않아요.`);
+  return { id: wanted, duration: res.data.duration };
 }
 
 /**
@@ -236,6 +243,10 @@ async function findOnLrclib({ title, artist, duration }) {
   return { id: null, candidate: null };
 }
 
+const VALUE_OPTIONS = ['--mr', '--id', '--title', '--artist', '--lrclib'];
+const SWITCHES = ['--dry-run', '--vocal', '--help', '-h'];
+
+/** Anything it does not know is an error: a mistyped "--dryrun" must not write the file. */
 export function parseArgs(argv) {
   const args = { urls: [], flags: {} };
   for (let i = 0; i < argv.length; i++) {
@@ -243,26 +254,66 @@ export function parseArgs(argv) {
     if (a === '--dry-run') args.flags.dryRun = true;
     else if (a === '--vocal') args.flags.vocal = true;
     else if (a === '--help' || a === '-h') args.flags.help = true;
-    else if (a.startsWith('--')) {
+    else if (VALUE_OPTIONS.includes(a)) {
       const value = argv[++i];
-      if (value === undefined) throw new Error(`${a} 뒤에 값이 필요해요.`);
+      if (value === undefined || VALUE_OPTIONS.includes(value) || SWITCHES.includes(value)) {
+        throw new Error(`${a} 뒤에 값이 필요해요.`);
+      }
       args.flags[a.slice(2)] = value;
-    } else args.urls.push(a);
+    } else if (a.startsWith('-') && !VIDEO_ID.test(a)) throw new Error(`알 수 없는 옵션이에요: ${a}`);
+    else args.urls.push(a); // a video id may itself begin with a dash
   }
   return args;
 }
 
+/** The song list as it is on disk. It is edited by hand, so say which file is broken and where. */
+export function parseRegistry(text) {
+  let registry;
+  try {
+    registry = JSON.parse(text.replace(/^\uFEFF/, '')); // some editors save with a byte order mark
+  } catch (err) {
+    throw new Error(`data/songs.json 을 읽지 못했어요. 쉼표나 따옴표가 빠지거나 남지 않았는지 확인해 주세요. (${err.message})`);
+  }
+  if (!registry || typeof registry !== 'object') throw new Error('data/songs.json 의 모양이 달라요. { "site": …, "songs": [ … ] } 이어야 해요.');
+  if (!Array.isArray(registry.songs)) registry.songs = [];
+  return registry;
+}
+
+/** Throws when the song, or one of its videos, is in the list already. */
+export function refuseClash(songs, entry) {
+  const videos = Object.values(entry.tracks);
+  const same = songs.find((s) => Object.values(s.tracks || {}).some((v) => videos.includes(v)));
+  if (same) {
+    let message = `이 영상은 이미 목록에 있어요: "${same.title}" (id: ${same.id}).`;
+    // Which version a visitor hears first depends on this line, so the owner adds it.
+    const { mr } = entry.tracks;
+    if (mr && !(same.tracks || {}).mr && !Object.values(same.tracks || {}).includes(mr)) {
+      message += `\n반주(MR)를 더하려면 data/songs.json 에서 이 곡의 "tracks" 안에 "mr": "${mr}" 를 넣어 주세요.`;
+    }
+    throw new Error(message);
+  }
+  const taken = songs.find((s) => s.id === entry.id);
+  if (taken) throw new Error(`"${entry.id}" 는 이미 다른 곡이 쓰는 id 예요: "${taken.title}". 다른 id 를 쓰려면 --id 를 붙여 주세요.`);
+}
+
 async function main() {
   const { urls, flags } = parseArgs(process.argv.slice(2));
-  if (flags.help || urls.length !== 1) {
+  const onlyMr = !urls.length && flags.mr !== undefined; // there is no version with vocals
+  if (flags.help || (urls.length !== 1 && !onlyMr)) {
     console.log('사용법: node tools/add-song.mjs <유튜브 주소> [--mr <반주 영상 주소>] [--vocal] [--id <영문 id>] [--title 제목] [--artist 가수] [--lrclib <번호>] [--dry-run]');
+    console.log('반주 영상만 있는 곡: node tools/add-song.mjs --mr <반주 영상 주소>');
     process.exit(flags.help ? 0 : 1);
   }
+  if (onlyMr && flags.vocal) throw new Error('--vocal 과 --mr 을 같은 영상에 함께 쓸 수는 없어요.');
 
-  const mainId = videoIdFrom(urls[0]);
+  // Before anything is looked up: a list that cannot be read would throw that work away.
+  const registry = parseRegistry(await readFile(REGISTRY, 'utf8'));
+
+  const mainId = videoIdFrom(onlyMr ? flags.mr : urls[0]);
   if (!mainId) throw new Error('유튜브 주소(또는 11자리 영상 id)를 알아보지 못했어요.');
-  const mrId = flags.mr ? videoIdFrom(flags.mr) : null;
-  if (flags.mr && !mrId) throw new Error('--mr 뒤의 주소를 알아보지 못했어요.');
+  const mrId = flags.mr && !onlyMr ? videoIdFrom(flags.mr) : null;
+  if (flags.mr && !onlyMr && !mrId) throw new Error('--mr 뒤의 주소를 알아보지 못했어요.');
+  if (mrId === mainId) throw new Error('--mr 뒤의 영상이 원곡과 같은 영상이에요. 반주 영상 주소를 넣어 주세요.');
 
   const video = await lookUpVideo(mainId);
   if (!video.embeddable) throw new Error('이 영상은 다른 사이트에서 재생(퍼가기)할 수 없게 설정돼 있어요.');
@@ -291,7 +342,8 @@ async function main() {
   if (mrVideo) {
     tracks.mr = mrVideo.id;
     tracks.vocal = video.id;
-  } else if (named.instrumental) {
+  } else if (onlyMr) tracks.mr = video.id;
+  else if (named.instrumental) {
     tracks.mr = video.id;
     console.warn('! 제목이 반주 영상처럼 보여서 MR 로 넣어요. 보컬이 들어간 원곡이면 --vocal 을 붙여 주세요.');
     rerunHint = true;
@@ -319,9 +371,7 @@ async function main() {
   let lrclib = null;
   let candidate = null;
   if (flags.lrclib !== undefined) {
-    const wanted = Number(flags.lrclib);
-    const record = Number.isInteger(wanted) && wanted > 0 ? await checkLrclibRecord(wanted) : null;
-    if (!record) throw new Error(`LRCLIB ${flags.lrclib} 번 기록을 찾지 못했거나, 싱크 가사가 들어 있지 않아요.`);
+    const record = await checkLrclibRecord(flags.lrclib);
     if (video.duration && Math.abs(record.duration - video.duration) > 2) {
       console.warn(`! LRCLIB 기록의 길이(${record.duration}초)가 영상(${video.duration}초)과 달라요. 다른 버전일 수 있어요.`);
     }
@@ -341,12 +391,7 @@ async function main() {
   }
   if (lrclib) entry.lrclib = lrclib;
 
-  const registry = JSON.parse(await readFile(REGISTRY, 'utf8'));
-  if (!Array.isArray(registry.songs)) registry.songs = [];
-  const clash = registry.songs.find(
-    (s) => s.id === id || Object.values(s.tracks || {}).some((v) => v === video.id || (mrVideo && v === mrVideo.id)),
-  );
-  if (clash) throw new Error(`이미 목록에 있어요: "${clash.title}" (id: ${clash.id}). 다른 id를 쓰려면 --id 를 붙여 주세요.`);
+  refuseClash(registry.songs, entry);
 
   console.log(JSON.stringify(entry, null, 2));
   if (flags.dryRun) {
@@ -368,7 +413,16 @@ async function main() {
   );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Run as a program? Node resolves links in import.meta.url, while argv[1] is the path as it was typed. */
+function isMain() {
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
   main().catch((err) => {
     console.error(`오류: ${err.message}`);
     process.exit(1);

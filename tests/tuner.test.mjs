@@ -1,4 +1,4 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // js/tuner.js: the stage tuner's saved value belongs to the song offset it was found against.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,6 +35,19 @@ test('a bare number from before the base was kept counts as tuned against offset
   assert.equal(readShift(0.2, undefined), 0.2);
   assert.equal(readShift(0.2, 0.2), 0);
   assert.equal(readShift(-0.5, 1), 0);
+});
+
+test('the saved value is dropped once the lyrics themselves have been moved in time', () => {
+  // A friend found +0.5 for a file that was half a second late; the owner then corrected the file.
+  const kept = packShift(0.5, 0, 12.5);
+  assert.deepEqual(kept, { shift: 0.5, base: 0, first: 12.5 });
+  assert.equal(readShift(kept, 0, 12.5), 0.5);
+  assert.equal(readShift(kept, 0, 12), 0);
+  assert.equal(readShift(kept, 0), 0.5, 'before the lyrics have loaded there is nothing to compare');
+  assert.equal(readShift(packShift(0.5, 0), 0, 12), 0.5, 'a value kept without a first line stays');
+  assert.equal(readShift(kept, 0.3, 12.5), 0, 'the offset still counts');
+  assert.equal(readShift(0.5, 0, 12), 0.5, 'and so does a bare number from an older version');
+  assert.deepEqual(packShift(0.5, 0, null), { shift: 0.5, base: 0 });
 });
 
 test('nothing saved, or something unreadable, is no shift', () => {

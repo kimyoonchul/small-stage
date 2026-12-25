@@ -7,6 +7,9 @@ import { prefersReducedMotion } from './ui.js';
 
 /** Where the active line rests in the panel: 0 = top edge, 1 = bottom edge. */
 const ANCHOR = 0.36;
+/** Between these the panel shows its text in full; above and below it fades (the mask on .lyrics in css/base.css). */
+const CLEAR_FROM = (height) => Math.max(height * 0.13, 34);
+const CLEAR_TO = (height) => height * 0.76;
 /** After the user scrolls by hand, leave the view alone for this long (ms). */
 const FOLLOW_PAUSE = 3500;
 const SCROLL_MS = 620;
@@ -29,6 +32,8 @@ export class Stage {
     this.followDue = false; // the view was left where the user put it and still has to come back
     this.touching = false; // a finger is on the panel: the view stays put however long it rests
     this.tween = 0;
+    this.goal = 0; // where the last follow() was heading
+    this.tall = false; // the active line does not fit between the fades: the view goes down it with the voice
 
     const pauseFollow = () => {
       this.followPausedUntil = performance.now() + FOLLOW_PAUSE;
@@ -46,7 +51,8 @@ export class Stage {
     scroller.addEventListener('touchend', touch, { passive: true });
     scroller.addEventListener('touchcancel', touch, { passive: true });
     scroller.addEventListener('keydown', (event) => {
-      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) pauseFollow();
+      // Not Space: on the stage it plays and pauses the song and scrolls nothing.
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) pauseFollow();
     });
 
     list.addEventListener('click', (event) => {
@@ -183,6 +189,7 @@ export class Stage {
       if (count !== this.filled) {
         this.paintFill(node.spans, this.filled, count);
         this.filled = count;
+        if (this.tall && Math.abs(this.restingPlace() - this.goal) > 2) this.follow();
       }
     } else {
       // Count down the last three seconds before the singing starts again.
@@ -232,11 +239,31 @@ export class Stage {
       return;
     }
     this.followDue = false;
+    this.goal = this.restingPlace();
+    this.scrollTo(this.goal, immediate);
+  }
+
+  /** The scroll position that shows the active line best. */
+  restingPlace() {
     const node = this.nodes[this.active];
-    const target = node
-      ? node.li.offsetTop + node.li.offsetHeight / 2 - this.scroller.clientHeight * ANCHOR
-      : 0;
-    this.scrollTo(target, immediate);
+    this.tall = false;
+    if (!node) return 0;
+    const { offsetTop: top, offsetHeight: height } = node.li;
+    const panel = this.scroller.clientHeight;
+    const from = CLEAR_FROM(panel);
+    const to = CLEAR_TO(panel);
+    // Centred on the anchor. A line of several rows in a short panel hangs lower, so that its first
+    // row is not in the fade; the line's own padding makes up for the part of the fade left here.
+    const place = Math.min(top + height / 2 - panel * ANCHOR, top - from * 0.7);
+    this.tall = Boolean(node.spans) && top + height - place > to + from * 0.3;
+    if (!this.tall) return place;
+    // Too tall for the panel: the row being sung has to be in the clear.
+    const at = node.spans.slice(this.filled ? this.filled - 1 : 0).find(Boolean);
+    if (!at) return place;
+    const line = node.li.getBoundingClientRect();
+    const scale = line.height / height || 1; // the line is still growing to its full size
+    const rowEnd = top + (at.getBoundingClientRect().bottom - line.top) / scale;
+    return Math.max(place, rowEnd - to);
   }
 
   scrollTo(target, immediate) {

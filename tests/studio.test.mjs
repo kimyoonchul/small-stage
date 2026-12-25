@@ -419,6 +419,7 @@ function reopen(env, pub = null) {
   const clock = installClock();
   const player = fakePlayer();
   const studio = new Studio({ root: dom.root, getPlayer: () => player, onPreview: () => {} });
+  studio.enter(env.song);
   studio.open(env.song, pub);
   return { ...env, dom, clock, player, studio };
 }
@@ -1173,4 +1174,343 @@ test('before the first open() the editor takes no input, and begin() keeps text 
   typeText(env.dom, 'made-up a\nmade-up b');
   env.studio.begin(newSong()); // the app went straight to another song, without leave()
   assert.equal(store.get(`draftText:${env.song.id}`), 'made-up a\nmade-up b');
+});
+
+/* ---------- coming back, starting again, and an emptied text box ---------- */
+
+test('one\'s own file, put online and then edited further, is not called changed', () => {
+  const env = fresh({ texts: rowsOfText(4) });
+  const deployed = published(env.studio.exportText());
+  const online = reopen(env, deployed);
+  assert.equal(online.studio.notice.hidden, true, 'the draft and the file are the same');
+  online.studio.nudge(1, 1);
+
+  const later = reopen(online, deployed);
+  assert.equal(later.studio.lines[1].t, 15.1);
+  assert.equal(later.studio.notice.hidden, true, 'the draft is now an edit of that file');
+
+  const NEWER = published('[00:10.00]made-up row 0\n[00:15.50]made-up row 1\n');
+  const changed = reopen(later, NEWER);
+  assert.equal(changed.studio.notice.hidden, false);
+  assert.match(changed.studio.noticeText.textContent, /게시된 가사가 바뀌었어요/);
+});
+
+test('a text box emptied by a slip does not take the timing with it', () => {
+  const env = fresh({ texts: rowsOfText(4), timed: 3 });
+  const before = times(env.studio);
+  env.studio.setStep('write');
+  typeText(env.dom, '  \n');
+  env.clock.advance(1000);
+  assert.equal(store.get(`draftText:${env.song.id}`), null, 'an empty box is not text worth keeping');
+
+  env.dom.byId('studioToSync').fire('click');
+  assert.equal(env.studio.step, 'sync');
+  assert.deepEqual(times(env.studio), before);
+  assert.equal(timedCount(loadDraft(env.song.id).lines), 3);
+  assert.match(lastToast(env.dom), /그대로 뒀어요.*초안 지우기/);
+  assert.equal(env.dom.byId('studioText').value, rowsOfText(4).join('\n'), 'step 1 shows the lines again');
+  assert.equal(env.dom.byId('studioCount').textContent, '4줄');
+
+  // A new version pasted over the emptied box still replaces the old lines, as pasting always did.
+  env.studio.setStep('write');
+  typeText(env.dom, '');
+  typeText(env.dom, 'made-up row 0\nmade-up new row\nmade-up row 1\nmade-up row 2\nmade-up row 3');
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, null, 15, 20, null]);
+
+  // With nothing timed yet there is only the text, and emptying the box means what it says.
+  const untimed = fresh({ texts: rowsOfText(3), timed: 0 });
+  untimed.studio.setStep('write');
+  typeText(untimed.dom, '');
+  untimed.studio.setStep('sync');
+  assert.equal(untimed.studio.step, 'write');
+  assert.equal(untimed.studio.lines.length, 0);
+  assert.equal(loadDraft(untimed.song.id), null);
+});
+
+test('back from the preview the studio is where it was left, undo included', () => {
+  const env = fresh({ texts: rowsOfText(3) });
+  env.studio.setStep('save');
+  env.studio.preview();
+  env.studio.leave();
+  env.studio.open(env.song, null);
+  assert.equal(env.studio.step, 'save');
+
+  env.studio.setStep('sync');
+  env.studio.undo();
+  assert.deepEqual(times(env.studio), [10, 15, null], 'the last tap can still be taken back');
+
+  // The same after a line was picked for timing again: it is still the next one.
+  env.studio.pick(0);
+  env.studio.open(env.song, null);
+  assert.equal(env.studio.cursor, 0);
+  assert.equal(env.studio.step, 'sync');
+});
+
+test('a draft changed in another tab is shown as it is there, with nothing left to undo', () => {
+  const env = fresh({ texts: rowsOfText(3) });
+  env.studio.setStep('save');
+  saveDraft(env.song.id, [
+    { text: 'made-up row 0', t: 11, end: null },
+    { text: 'made-up row 1', t: 16, end: null },
+  ]);
+  env.studio.open(env.song, null);
+  assert.deepEqual(times(env.studio), [11, 16]);
+  assert.equal(env.studio.step, 'sync');
+  assert.equal(env.studio.history.length, 0);
+  env.studio.undo();
+  assert.deepEqual(times(env.studio), [11, 16]);
+});
+
+test('the first press starts the music where the next line can be heard coming', () => {
+  // Reloaded with two lines timed: the player is new and stands at 0:00.
+  const half = reopen(fresh({ texts: rowsOfText(5), timed: 2 }));
+  half.studio.tap();
+  assert.deepEqual(half.player.starts, [14], 'a second before the last timed line');
+  assert.equal(half.player.plays, 0);
+
+  // Opened from the stage in mid-song with nothing timed: the first line is at the start.
+  const env = fresh({ texts: [] });
+  env.player.t = 60;
+  env.player.code = PS.PAUSED;
+  env.studio.enter(env.song);
+  env.studio.open(env.song, null);
+  typeText(env.dom, rowsOfText(3).join('\n'));
+  env.studio.setStep('sync');
+  env.studio.tap();
+  assert.deepEqual(env.player.starts, [0]);
+
+  // From then on the button goes on from wherever the music was paused.
+  env.studio.onPlayerState();
+  env.player.t = 31;
+  env.player.code = PS.PAUSED;
+  env.studio.onPlayerState();
+  env.studio.tap();
+  assert.deepEqual([env.player.starts.length, env.player.plays], [1, 1]);
+});
+
+test('a position chosen in the studio is where the first press starts', () => {
+  const moved = reopen(fresh({ texts: rowsOfText(5), timed: 2 }));
+  moved.player.t = 42; // the seek bar
+  moved.studio.tap();
+  assert.deepEqual([moved.player.starts, moved.player.plays], [[], 1]);
+
+  // Music already heard here and paused, even close to where the studio opened.
+  const heard = reopen(fresh({ texts: rowsOfText(5), timed: 2 }));
+  heard.player.code = PS.PLAYING;
+  heard.studio.onPlayerState();
+  heard.player.t = 0.4;
+  heard.player.code = PS.PAUSED;
+  heard.studio.onPlayerState();
+  heard.studio.tap();
+  assert.deepEqual([heard.player.starts, heard.player.plays], [[], 1]);
+
+  // After the last note a press would otherwise start the whole song again.
+  const over = fresh({ texts: rowsOfText(5), timed: 2 });
+  over.player.t = 200;
+  over.player.code = PS.ENDED;
+  over.studio.onPlayerState();
+  over.studio.tap();
+  assert.deepEqual([over.player.starts, over.player.plays], [[14], 0]);
+
+  // A row picked for timing again has put the player in its place.
+  const picked = reopen(fresh({ texts: rowsOfText(5) }));
+  picked.studio.pick(0);
+  assert.deepEqual(picked.player.seeks, [7]);
+  picked.studio.tap();
+  assert.deepEqual([picked.player.starts, picked.player.plays], [[], 1]);
+});
+
+test('while the lyrics are on their way the studio says so', () => {
+  const env = fresh({ texts: [] });
+  const next = newSong();
+  env.studio.begin(next);
+  assert.equal(env.studio.notice.hidden, true, 'nothing flashes by when the answer is quick');
+  env.dom.byId('studioToSync').fire('click');
+  assert.match(lastToast(env.dom), /불러오는 중/);
+  env.clock.advance(299);
+  assert.equal(env.studio.notice.hidden, true);
+  env.clock.advance(1);
+  assert.equal(env.studio.notice.hidden, false);
+  assert.match(env.studio.noticeText.textContent, /불러오는 중/);
+  assert.equal(env.studio.noticeBtn.hidden, true);
+
+  env.studio.open(next, null);
+  assert.equal(env.studio.notice.hidden, true);
+  env.studio.begin(env.song);
+  env.studio.open(env.song, null);
+  env.clock.advance(5000);
+  assert.equal(env.studio.notice.hidden, true, 'an answer in time leaves no line behind');
+});
+
+test('a slow answer does not reset the work begun meanwhile', () => {
+  const env = fresh({ texts: rowsOfText(4) });
+  env.studio.setStep('save');
+  env.studio.leave();
+  env.studio.enter(env.song); // back from the stage; the published file is still on its way
+  assert.equal(env.studio.ready(), true, 'the studio can be used at once');
+  assert.equal(env.studio.step, 'save');
+  env.studio.setStep('sync');
+  env.studio.pick(1);
+  env.player.t = 15.4;
+  env.studio.tap();
+  assert.equal(env.studio.cursor, 2);
+
+  env.studio.open(env.song, null); // now it arrives
+  assert.deepEqual([env.studio.cursor, env.studio.step], [2, 'sync'], 'row 3 is still next');
+  env.studio.undo();
+  assert.deepEqual(times(env.studio), [10, 15, 20, 25], 'and the last tap can still be taken back');
+
+  // The same with step 1 open and typed in.
+  env.studio.setStep('write');
+  typeText(env.dom, 'made-up row 0\nmade-up row 1 and more');
+  env.studio.enter(env.song);
+  env.studio.open(env.song, null);
+  assert.equal(env.studio.step, 'write');
+  assert.equal(env.dom.byId('studioText').value, 'made-up row 0\nmade-up row 1 and more');
+});
+
+test('published lyrics that changed meanwhile are a fresh start when there is no draft', () => {
+  const env = fresh({ texts: [], pub: published('[00:10.00]made-up a\n[00:20.00]made-up b\n') });
+  env.studio.pick(0);
+  env.studio.enter(env.song);
+  env.studio.open(env.song, published('[00:11.00]made-up a\n[00:21.00]made-up b\n'));
+  assert.deepEqual(times(env.studio), [11, 21]);
+  assert.equal(env.studio.cursor, 2);
+});
+
+test('the studio knows whether the song has lyrics to show', () => {
+  const env = fresh({ texts: rowsOfText(3), timed: 0 });
+  assert.equal(env.studio.hasLyrics(), false, 'text alone is nothing to sing from');
+  env.player.t = 10;
+  env.studio.tap();
+  assert.equal(env.studio.hasLyrics(), true);
+  assert.equal(fresh({ texts: [], pub: published(PUBLISHED) }).studio.hasLyrics(), true);
+  assert.equal(fresh({ texts: [], pub: { lines: [], failed: true } }).studio.hasLyrics(), null, 'nobody can say');
+});
+
+test('nudging never moves a line the other way, nor closer than the stage keeps two lines apart', () => {
+  // Two voices written with the same time.
+  const pub = published('[00:10.00]made-up one\n[00:10.00]made-up two\n[00:14.00]made-up three\n');
+  const twins = fresh({ texts: [], pub });
+  assert.deepEqual(times(twins.studio), [10, 10, 14]);
+  twins.studio.nudge(1, -1);
+  twins.studio.nudge(0, 1);
+  assert.deepEqual(times(twins.studio), [10, 10, 14], 'neither has room that way');
+  assert.equal(twins.studio.history.length, 0, 'and there is nothing to undo');
+  twins.studio.nudge(1, 1);
+  assert.deepEqual(times(twins.studio), [10, 10.1, 14]);
+
+  // As close as the studio lets two lines come, the saved file still has two lines.
+  for (let start = 0; start < 60; start += 0.37) {
+    const env = fresh({ texts: rowsOfText(2), timed: 0 });
+    env.player.t = 1 + start;
+    env.studio.tap();
+    env.player.t = 1 + start + 0.14;
+    env.studio.tap();
+    env.studio.nudge(1, -1);
+    env.studio.nudge(1, -1);
+    assert.equal(parseLrc(env.studio.exportText()).lines.length, 2, `from ${1 + start}`);
+  }
+});
+
+test('a line timed again keeps the break marked after it, as long as it still fits', () => {
+  const env = fresh({ texts: rowsOfText(2), timed: 1 });
+  env.player.t = 14;
+  env.studio.markBreak();
+  env.player.t = 30;
+  env.studio.tap();
+  assert.deepEqual([env.studio.lines[0].t, env.studio.lines[0].end], [10, 14]);
+
+  env.studio.pick(0);
+  env.player.t = 10.4;
+  env.studio.tap();
+  assert.deepEqual([env.studio.lines[0].t, env.studio.lines[0].end], [10.4, 14]);
+
+  env.studio.pick(0);
+  env.player.t = 13.9; // all but on top of the break
+  env.studio.tap();
+  assert.deepEqual([env.studio.lines[0].t, env.studio.lines[0].end], [13.9, null]);
+});
+
+test('the row being checked stays in view, tools and all, while its part of the song plays', () => {
+  const env = fresh({ texts: rowsOfText(12) }); // timed at 10 s, 15 s, ... 65 s
+  const followed = [];
+  const follow = env.studio.followRow.bind(env.studio);
+  env.studio.followRow = (index, immediate) => {
+    if (env.studio.rows[index] && (immediate || index !== env.studio.followed)) followed.push(index);
+    follow(index, immediate);
+  };
+  env.studio.pick(5);
+  env.studio.listen(5);
+  assert.equal(env.studio.inspect, 5);
+  followed.length = 0;
+  for (let t = 33; t < 48; t += 0.5) env.studio.update(t); // from the row before to the row after the next
+  assert.deepEqual(followed, [], 'the list stands still');
+  for (let t = 48; t < 60; t += 0.5) env.studio.update(t);
+  assert.deepEqual(followed, [8, 9], 'then it goes with the song again');
+});
+
+test('times for single words are not kept, and the studio says so', () => {
+  const env = fresh({ texts: [] });
+  typeText(env.dom, '[00:10.00]<00:10.00>made-up <00:10.50>words\n[00:14.00]made-up line');
+  env.studio.setStep('sync');
+  assert.match(lastToast(env.dom), /낱말마다/);
+  assert.deepEqual(times(env.studio), [10, 14]);
+  env.studio.setStep('save');
+  assert.doesNotMatch(env.studio.summary.textContent, /낱말마다/, 'nothing published is lost by saving');
+
+  const pub = published('[00:10.00]<00:10.00>made-up <00:10.50>words\n[00:14.00]made-up line\n');
+  const online = fresh({ texts: [], pub });
+  online.studio.setStep('save');
+  assert.match(online.studio.summary.textContent, /낱말마다/);
+});
+
+test('Space presses a button reached with Tab, and taps when a click has left the focus there', () => {
+  const env = fresh({ texts: rowsOfText(4), timed: 1 });
+  env.player.t = 20;
+  const other = env.dom.byId('tapSpeed');
+  const press = (target, key = ' ') => ({ ...bodyKey(key), target });
+  assert.equal(env.studio.handleKey(press(other), true), false, 'the button gets it');
+  assert.equal(timedCount(env.studio.lines), 1);
+  assert.equal(env.studio.handleKey(press(other), false), true);
+  assert.equal(timedCount(env.studio.lines), 2);
+  // The tap button is the tap button however it was reached, and Backspace is undo everywhere.
+  env.player.t = 25;
+  env.clock.advance(1000);
+  assert.equal(env.studio.handleKey(press(env.dom.byId('tapBtn')), true), true);
+  assert.equal(timedCount(env.studio.lines), 3);
+  assert.equal(env.studio.handleKey(press(other, 'Backspace'), true), true);
+  assert.equal(timedCount(env.studio.lines), 2);
+});
+
+test('a step that takes the focused button away hands the focus on', () => {
+  const env = fresh({ texts: rowsOfText(2) });
+  const focused = [];
+  const place = (node, shown = true) => {
+    node.getClientRects = () => (shown ? [{}] : []);
+    node.focus = () => {
+      focused.push(node);
+      document.activeElement = node;
+    };
+    return node;
+  };
+  const gone = place(new FakeEl('button'), false);
+  place(env.studio.tapBtn);
+  place(env.studio.summary);
+  env.dom.tabs.forEach((tab) => place(tab));
+
+  document.activeElement = gone; // "다음: 저장", hidden with its step
+  env.studio.showStep('save');
+  assert.equal(focused.pop(), env.studio.summary, 'not a button: one more Space would press it');
+  document.activeElement = gone;
+  env.studio.showStep('sync');
+  assert.equal(focused.pop(), env.studio.tapBtn);
+  document.activeElement = gone;
+  env.studio.showStep('write');
+  assert.equal(focused.pop(), env.dom.tabs[0], 'not the text box: a phone would raise its keyboard');
+
+  document.activeElement = env.dom.tabs[1]; // still on screen: left alone
+  env.studio.showStep('sync');
+  assert.equal(focused.length, 0);
 });

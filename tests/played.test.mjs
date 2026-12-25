@@ -1,4 +1,4 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // js/played.js: how much of a song was really played, which decides the stamp on the ticket.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -51,13 +51,34 @@ test('a jump is not counted either when the page was slow to notice it', () => {
   assert.equal(clock.seconds(), 0);
 });
 
-test('going back does not take time away, and the part sung again counts again', () => {
+test('going back does not take time away, and the part sung again counts once', () => {
   const clock = createPlayedClock();
   let wall = play(clock, 0, 30, 0.5);
   wall += 16;
   clock.sample(10, true, wall); // back to 0:10
-  play(clock, 10, 30, 0.5, wall);
-  assert.ok(Math.abs(clock.seconds() - 50) < 0.01, `played ${clock.seconds()}`);
+  wall = play(clock, 10, 30, 0.5, wall);
+  assert.equal(clock.seconds(), 30);
+  clock.sample(30, true, wall + 16);
+  play(clock, 30, 40, 0.5, wall + 16);
+  assert.equal(clock.seconds(), 40);
+});
+
+test('practising the first minute three times is not singing the whole song', () => {
+  const clock = createPlayedClock();
+  let wall = 0;
+  for (let round = 0; round < 3; round++) wall = play(clock, 0, 60, 1 / 30, wall + 16);
+  clock.sample(189, true, wall + 16); // the seek bar, to the last second
+  play(clock, 189, 190, 1 / 30, wall + 16);
+  assert.ok(clock.seconds() <= 62, `heard ${clock.seconds()} different seconds`);
+  assert.equal(sangItThrough(clock.seconds(), 190), false);
+});
+
+test('a jump is not counted on a page that has been open for minutes', () => {
+  const clock = createPlayedClock();
+  clock.sample(10, true, 300_000);
+  clock.sample(10.1, true, 300_100);
+  clock.sample(150, true, 300_116);
+  assert.equal(clock.seconds(), 1);
 });
 
 test('time that passes while the song is paused, buffering or behind an ad is not counted', () => {

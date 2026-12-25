@@ -92,8 +92,12 @@ img {
    song title on a new song, the ticket when the ending opens. They are not controls, and a
    ring round the whole ticket would end up in the screenshot people are asked to take. */
 .deck:focus-visible,
+.hero__title:focus-visible,
 .nowplaying__title:focus-visible,
 .lyrics__title:focus-visible,
+.stageempty__title:focus-visible,
+.studio__title:focus-visible,
+.studio__summary:focus-visible,
 .ticket:focus-visible {
   outline: none;
 }
@@ -358,7 +362,15 @@ img {
   font-size: 0.8125rem;
 }
 
-.btn:disabled {
+/* A button that stays down: "slow" in the studio. */
+.btn[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.btn:disabled,
+.btn[aria-disabled='true'] {
   opacity: 0.4;
   cursor: default;
 }
@@ -862,8 +874,9 @@ code {
   font-weight: 500;
 }
 
+/* An outline, not one more shadow: a theme may have no shadow at all here. */
 .needs-tap .playercard {
-  box-shadow: 0 0 0 3px var(--accent-line, var(--accent)), var(--shadow-player, 0 18px 40px -18px rgba(0, 0, 0, 0.45));
+  outline: 3px solid var(--accent-line, var(--accent));
 }
 
 .taphint,
@@ -916,6 +929,7 @@ code {
   line-height: 1.3;
   letter-spacing: -0.02em;
   text-overflow: ellipsis;
+  text-wrap: balance;
   white-space: nowrap;
 }
 
@@ -971,8 +985,9 @@ code {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 13%, #000 76%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 13%, #000 76%, transparent 100%);
+  /* js/stage.js keeps the line being sung between the two fades and has the same numbers. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 max(13%, 34px), #000 76%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 max(13%, 34px), #000 76%, transparent 100%);
   outline-offset: -3px;
   border-radius: 12px;
 }
@@ -1277,6 +1292,10 @@ code {
   font-weight: 600;
 }
 
+.tuner .btn--small {
+  gap: 0.25em; /* a word space: the first word is an element of its own */
+}
+
 .tuner__value {
   min-width: 4.4em;
   font-size: 0.9375rem;
@@ -1306,6 +1325,24 @@ code {
   }
 }
 
+/* 375px wide and less: it only fits on that one row when it is packed tighter, and under 360px
+   only without the word both buttons share. */
+@media (max-width: 389px) {
+  .tuner {
+    gap: 4px;
+  }
+
+  .tuner .btn--small {
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 359px) {
+  .tuner__word {
+    display: none;
+  }
+}
+
 .transport__seek {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1325,7 +1362,9 @@ code {
 }
 
 .seekbar {
-  --fill: 0%;
+  --played: 0; /* 0 to 1, set by js/app.js */
+  /* The middle of the thumb: it travels from half its width (7px) to the same distance from the end. */
+  --fill: calc(7px + (100% - 14px) * var(--played));
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -1872,12 +1911,30 @@ code {
 }
 
 @media (max-height: 700px) and (max-width: 959px), (max-height: 560px) {
-  .studio__pane[data-step='sync'] .studio__help {
+  /* js/studio.js says what the notice says once, as a toast; steps 1 and 3 have room for it */
+  .studio__pane[data-step='sync'] .studio__help,
+  .studio[data-step='sync'] > .studio__note {
     display: none;
   }
 
   .synclist {
     min-height: 60px;
+  }
+}
+
+/* The list is 86 to 110px high here: the opened row, its text and its tools, has to fit in. */
+@media (max-height: 700px) and (max-width: 599px) {
+  .syncrow.is-cursor.is-timed {
+    row-gap: 0;
+  }
+
+  .syncrow.is-cursor.is-timed .syncrow__pick {
+    min-height: 32px;
+    padding: 5px 6px 3px 14px;
+  }
+
+  .syncrow.is-cursor.is-timed .syncrow__tools {
+    padding-bottom: 5px;
   }
 }
 
@@ -1897,6 +1954,38 @@ code {
 
   .tapbtn {
     min-height: 56px;
+  }
+
+  /* the three tools on one row, down to a 280px column */
+  .tapzone__tools .btn--small {
+    gap: 5px;
+    padding: 0 10px;
+  }
+
+  /* ...and 48 to 74px here: one row in all, with as much of the line as there is room for. */
+  .syncrow.is-cursor.is-timed {
+    flex-wrap: nowrap;
+  }
+
+  .syncrow.is-cursor.is-timed .syncrow__pick {
+    grid-template-columns: auto minmax(0, 1fr);
+    min-height: 44px;
+    padding: 8px 2px 8px 12px;
+  }
+
+  .syncrow.is-cursor.is-timed .syncrow__text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .syncrow.is-cursor.is-timed .syncrow__rest {
+    display: none;
+  }
+
+  .syncrow.is-cursor.is-timed .syncrow__tools {
+    flex-basis: auto;
+    padding: 0;
   }
 }
 
@@ -2163,7 +2252,8 @@ button.sheet__link {
 
 .ticket {
   /* The height of the two side notches: the middle of the dashed line, which sits above the
-     bottom padding (18), the foot (52, fixed below) and its own margin (14) and is 2px thick. */
+     bottom padding (18), the foot (52) and its own margin (14) and is 2px thick. With larger
+     text the foot is taller, and js/app.js puts the measured place here. */
   --tear: calc(100% - 85px);
   position: relative;
   width: min(336px, 100%);
@@ -2229,6 +2319,7 @@ button.sheet__link {
   overflow: hidden;
   border-radius: var(--radius-cover, 14px);
   background: var(--ticket-line);
+  box-shadow: var(--shadow-cover, none);
 }
 
 .ticket__cover img {
@@ -2262,9 +2353,15 @@ button.sheet__link {
 }
 
 .ticket__facts {
-  display: grid;
-  grid-template-columns: 1.3fr 1fr 1.2fr;
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+/* Never narrower than its text: a date does not break in the middle of a number, and with very
+   large text the last of the three goes onto a row of its own. */
+.ticket__facts > div {
+  flex: 1 0 auto;
 }
 
 .ticket__facts dt,
@@ -2283,13 +2380,6 @@ button.sheet__link {
   letter-spacing: -0.01em;
 }
 
-/* A 280px ticket: the date column takes the width of the date, so it does not break mid-number. */
-@media (max-width: 339px) {
-  .ticket__facts {
-    grid-template-columns: max-content 1fr 1.2fr;
-  }
-}
-
 .ticket__tear {
   height: 0;
   margin: 18px -8px 14px;
@@ -2301,8 +2391,7 @@ button.sheet__link {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  /* A fixed height, not the height of its text: the notches are cut at --tear from the bottom. */
-  height: 52px;
+  min-height: 52px;
 }
 
 .ticket__singer {
@@ -2363,6 +2452,7 @@ button.sheet__link {
   font-size: 0.8125rem;
   opacity: 0.82;
   text-align: center;
+  text-wrap: balance;
 }
 
 .ending__actions {
@@ -2423,6 +2513,13 @@ button.sheet__link {
   bottom: calc(78px + env(safe-area-inset-bottom));
 }
 
+/* Upright layout: an open tuner is part of the transport, and the toast goes above it too. */
+@media (max-width: 559px), (max-width: 959px) and (min-height: 561px) {
+  .app[data-view='stage']:has(#tuner:not([hidden])) ~ .toast {
+    bottom: calc(188px + env(safe-area-inset-bottom));
+  }
+}
+
 .noscript {
   position: relative;
   z-index: 2;
@@ -2459,8 +2556,10 @@ button.sheet__link {
     --gutter: clamp(28px, 4.4vw, 64px);
   }
 
+  /* The left column is as wide as the player is high, so that the title, the version switch
+     and the transport end where the player ends. */
   .play {
-    grid-template-columns: minmax(320px, 392px) minmax(0, 1fr);
+    grid-template-columns: clamp(324px, 46vh, 392px) minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     grid-template-areas: 'deck panel' 'transport panel';
     column-gap: clamp(36px, 5.5vw, 88px);
@@ -2475,8 +2574,25 @@ button.sheet__link {
     gap: 18px;
   }
 
+  /* The square player is what gives way when the window is low and a hint, an error or the
+     tuner wants room: down to YouTube's 200px, and never over its neighbours. */
+  .deck[data-shape='square'] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+  }
+
+  .deck[data-shape='square'] > * {
+    flex: none;
+  }
+
   .deck[data-shape='square'] .playercard {
-    width: min(100%, max(220px, 46vh));
+    flex: 0 1 clamp(220px, 46vh, 392px);
+    align-self: flex-start;
+    width: auto;
+    max-width: 100%;
+    min-height: 200px;
   }
 
   .deck[data-shape='square'] .nowplaying {
@@ -2506,6 +2622,24 @@ button.sheet__link {
 
   .transport {
     padding-bottom: 0;
+  }
+
+  /* one row in this column too */
+  .tuner {
+    gap: 4px;
+    padding: 8px 10px;
+  }
+
+  .tuner__label {
+    display: none;
+  }
+
+  .tuner__value {
+    min-width: 3.4em;
+  }
+
+  .tuner .btn--small {
+    padding: 0 9px;
   }
 
   .lyrics__title {
@@ -2615,21 +2749,39 @@ button.sheet__link {
     width: clamp(200px, 40vw, 356px);
   }
 
-  /* Only the version switch is left of the song details; the lyric intro names the song. */
+  /* Under the player: the title on one line, then the version switch. */
   .nowplaying,
   .deck[data-shape='square'] .nowplaying {
     grid-column: 1;
     grid-row: 1 / -1;
     align-self: start;
-    flex-direction: row;
+    flex-flow: row wrap;
     align-items: center;
     justify-content: flex-start;
+    gap: 3px;
+    width: 200px;
     min-height: 0;
-    margin-top: 210px; /* the player's 200px and the usual 10px gap */
+    margin-top: 206px; /* the player's 200px and a small gap */
+  }
+
+  .deck:not([data-shape='square']) .nowplaying {
+    width: clamp(200px, 40vw, 356px);
   }
 
   .nowplaying__text,
   .deck[data-shape='square'] .nowplaying__text {
+    flex: 0 0 100%;
+  }
+
+  .nowplaying__title,
+  .deck[data-shape='square'] .nowplaying__title {
+    display: block;
+    font-size: 0.9375rem;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
+
+  .nowplaying__artist {
     display: none;
   }
 
@@ -2756,6 +2908,20 @@ button.sheet__link {
   }
 }
 
+/* Too low for a title line and the switch under the player. */
+@media (max-height: 319px) and (min-width: 560px) {
+  .nowplaying,
+  .deck[data-shape='square'] .nowplaying {
+    width: auto;
+    margin-top: 210px;
+  }
+
+  .nowplaying__text,
+  .deck[data-shape='square'] .nowplaying__text {
+    display: none;
+  }
+}
+
 /* A ticket is about 320px tall: on a short screen it is scaled down as a whole, which keeps
    every theme's proportions (and the notch position) intact. */
 @media (max-height: 349px) and (min-width: 560px) {
@@ -2808,6 +2974,23 @@ button.sheet__link {
   }
 }
 
+/* An upright viewport this low is a phone whose keyboard shrinks the page, a split screen or
+   strong zoom. Nothing can be squeezed any further: the page itself scrolls instead. */
+@media (max-height: 420px) and (max-width: 559px), (max-width: 319px) and (max-height: 520px) {
+  .app[data-view='stage'],
+  .app[data-view='studio'] {
+    height: auto;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  .panel {
+    height: 220px;
+    min-height: 220px;
+  }
+}
+
 /* Where there is height to spare, the small controls are also drawn larger. */
 @media (pointer: coarse) and (min-height: 700px) {
   .btn--small,
@@ -2849,6 +3032,43 @@ button.sheet__link {
 
   .line.is-active .ch.is-sung {
     color: Highlight;
+  }
+
+  .dot {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+
+  /* what is chosen, switched on or next */
+  .seg__btn.is-on,
+  .steps__tab.is-on,
+  .btn[aria-pressed='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .steps__tab.is-on .steps__n {
+    background: HighlightText;
+    color: Highlight;
+  }
+
+  .syncrow.is-cursor {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .themeopt[aria-checked='true'] {
+    outline: 3px solid Highlight;
+  }
+
+  /* pictures of colours, and a message that lies over other text */
+  .themeopt__swatch {
+    forced-color-adjust: none;
+  }
+
+  .toast {
+    border: 1px solid CanvasText;
   }
 
   .seekbar {

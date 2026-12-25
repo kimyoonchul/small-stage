@@ -5,6 +5,8 @@
  * something for the offset it was found against. Once the owner writes the correction into
  * the registry, a value left behind in their browser would be applied a second time.
  * So the value is stored with that offset, and dropped when the offset has changed since.
+ * The same goes for the lyrics themselves: the time of their first line is kept along, and when
+ * the owner has moved the lines in the file since, the correction for the old ones is dropped.
  */
 
 export const SHIFT_LIMIT = 5; // seconds either way
@@ -19,20 +21,28 @@ export function tidyShift(value) {
 
 /**
  * What goes into storage for a tuner value.
- * @returns {{shift:number, base:number}|null} null when there is nothing worth keeping
+ * @param {number} shift
+ * @param {number} offset the song's offset in the registry
+ * @param {number|null} [first] when the first lyric line begins, if the lyrics are there
+ * @returns {{shift:number, base:number, first?:number}|null} null when there is nothing worth keeping
  */
-export function packShift(shift, offset) {
+export function packShift(shift, offset, first = null) {
   const tidy = tidyShift(shift);
-  return tidy === 0 ? null : { shift: tidy, base: Number(offset) || 0 };
+  if (tidy === 0) return null;
+  const packed = { shift: tidy, base: Number(offset) || 0 };
+  if (Number.isFinite(first)) packed.first = first;
+  return packed;
 }
 
 /**
  * The tuner value to use for a song whose registry offset is `offset` today.
- * @param {unknown} saved what storage holds: { shift, base }, or a bare number written before
+ * @param {unknown} saved what storage holds: { shift, base, first }, or a bare number written before
  *   the base was kept (it was tuned against whatever the offset was; counted as base 0)
- * @returns {number} 0 when nothing was saved or the offset has changed since
+ * @param {number} offset
+ * @param {number|null} [first] when the first lyric line begins, once the lyrics have loaded
+ * @returns {number} 0 when nothing was saved, or the offset or the lyrics have changed since
  */
-export function readShift(saved, offset) {
+export function readShift(saved, offset, first = null) {
   let shift;
   let base;
   if (typeof saved === 'number') {
@@ -46,5 +56,7 @@ export function readShift(saved, offset) {
   }
   const now = Number(offset) || 0;
   if (!Number.isFinite(base) || Math.abs(base - now) > 1e-6) return 0;
+  // A value kept without a first line says nothing about it, and stays.
+  if (Number.isFinite(first) && Number.isFinite(saved.first) && Math.abs(saved.first - first) > 0.01) return 0;
   return tidyShift(shift);
 }

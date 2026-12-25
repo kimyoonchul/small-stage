@@ -2,10 +2,10 @@
  * How much of a song was really played, for the stamp on the ending ticket.
  *
  * It is measured on the player's own clock, not by counting animation frames: frames stop
- * in a background tab while the song plays on. Each sample adds the distance the clock has
- * moved since the sample before, when the song was playing in between and the move is one
+ * in a background tab while the song plays on. Each sample marks the seconds the clock has
+ * passed since the sample before, when the song was playing in between and the move is one
  * that playing can explain. A seek is not: it moves the clock further than the time that
- * went by.
+ * went by. A part that is sung again and again is still that one part of the song.
  */
 
 /** A step this small (seconds) is taken as playing whatever the wall clock says. */
@@ -16,14 +16,14 @@ const SLACK = 2;
 export const WHOLE_SONG = 0.85;
 
 export function createPlayedClock() {
-  let total = 0;
+  const heard = new Set(); // whole seconds of the song
   let lastT = null; // the clock at the last sample
   let lastAt = 0; // when that was (ms)
   let wasPlaying = false; // the song was sounding at the last sample
 
   return {
     reset() {
-      total = 0;
+      heard.clear();
       lastT = null;
       wasPlaying = false;
     },
@@ -38,14 +38,16 @@ export function createPlayedClock() {
       if (wasPlaying && lastT != null) {
         const moved = t - lastT;
         const room = ((now - lastAt) / 1000) * (rate > 0 ? rate : 1) + SLACK;
-        if (moved > 0 && (moved < SMALL_STEP || moved <= room)) total += moved;
+        if (moved > 0 && (moved < SMALL_STEP || moved <= room)) {
+          for (let second = Math.floor(lastT); second < t; second++) heard.add(second);
+        }
       }
       lastT = t;
       lastAt = now;
       wasPlaying = Boolean(playing);
     },
-    /** Seconds of the song that were played so far. */
-    seconds: () => total,
+    /** How many different seconds of the song were played so far. */
+    seconds: () => heard.size,
   };
 }
 

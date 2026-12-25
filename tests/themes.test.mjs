@@ -1,4 +1,4 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // The ?theme= rule, which is written twice: in js/themes.js and in the inline script of
 // index.html that picks the theme before the first paint. Both are held to the same answers.
 // Then the picker itself against a very small DOM stand-in.

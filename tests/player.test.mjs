@@ -912,3 +912,194 @@ test('a song the player only ever names by another id is left to play', async ()
   assert.equal(fake.did('cue').length, 0);
   assert.equal(seen.states.at(-1), 1);
 });
+
+test("a start on the video's own button survives a jump while the ad is still loading", async () => {
+  const { player, seen } = await setup();
+  fake.emit(-1); // pressed inside the video; the page asked for nothing
+  assert.equal(player.isStarting(), true);
+  advance(1500); // nothing moves yet
+  player.seek(10); // "+10"
+  assert.equal(fake.did('cue').length, 0, 'cueing again would throw the start away');
+  assert.equal(player.time(), 10);
+
+  fake.emit(3);
+  fake.emit(1);
+  assert.deepEqual(fake.did('seek'), [['seek', 10]]);
+  assert.equal(player.isPlaying(), true);
+  assert.deepEqual(seen.blocked, []);
+});
+
+test('a cue that passes through "unstarted" on its way is not a start', async () => {
+  const { player } = await setup();
+  fake.manual = true;
+  player.cue('aaaaaaaaaaa', 20);
+  fake.emit(-1);
+  assert.equal(player.isStarting(), false);
+  fake.emit(5);
+  assert.equal(player.isStarting(), false);
+
+  // Once the video waits again, leaving "cued" is a press inside the video.
+  fake.emit(-1);
+  assert.equal(player.isStarting(), true);
+  // And going back to waiting means that nothing was started after all.
+  fake.emit(5);
+  assert.equal(player.isStarting(), false);
+});
+
+test('a pause or a stop by the page is not undone by a late "unstarted"', async () => {
+  const { player } = await setup();
+  player.play();
+  player.pause();
+  fake.emit(-1); // the answer to the request that was just taken back
+  assert.equal(player.isStarting(), false);
+
+  fake.emit(5);
+  player.stop();
+  fake.emit(-1);
+  assert.equal(player.isStarting(), false);
+
+  // A new cue starts afresh: from here on, leaving "cued" is a press inside the video again.
+  player.cue('aaaaaaaaaaa', 0);
+  fake.emit(-1);
+  assert.equal(player.isStarting(), true);
+});
+
+test("a start on the video's own button that goes nowhere is given up after four seconds", async () => {
+  const { player, seen } = await setup();
+  fake.emit(-1);
+  advance(3500);
+  assert.equal(player.isStarting(), true);
+  advance(1000);
+  assert.equal(player.isStarting(), false, 'the page must offer "play" again');
+  assert.deepEqual(seen.blocked, [], 'the hint would point at a video that was just pressed');
+
+  // The ad was only slow to load: as soon as it runs, the song is on its way again.
+  advance(1500, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isStarting(), true);
+});
+
+test('an ad that stands still offers "play" again, and one press brings it back', async () => {
+  const { player, seen } = await setup();
+  startAd(player);
+  assert.equal(player.isStarting(), true);
+  advance(2000);
+  assert.equal(player.isStarting(), true, 'two seconds may be a slow connection');
+  advance(1500);
+  assert.equal(player.isStarting(), false);
+  assert.equal(player.isAd(), true, 'it is still in front of the song');
+  assert.deepEqual(seen.ad, [true]);
+
+  const presses = fake.did('play').length;
+  player.play();
+  assert.equal(fake.did('play').length, presses + 1);
+  assert.equal(player.isStarting(), true);
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isStarting(), true);
+  assert.deepEqual(seen.ad, [true]);
+  assert.deepEqual(seen.blocked, []);
+});
+
+test('an ad that goes on by itself after standing still is a start under way again', async () => {
+  const { player } = await setup();
+  startAd(player);
+  advance(4000);
+  assert.equal(player.isStarting(), false);
+  advance(1500, () => {
+    fake.t += 0.1; // tapped inside the video
+  });
+  assert.equal(player.isStarting(), true);
+
+  // The same when it was the page's button that paused the ad.
+  player.pause();
+  assert.equal(player.isStarting(), false);
+  advance(1500);
+  assert.equal(player.isStarting(), false);
+  advance(1500, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isStarting(), true, 'a version switch must load the other video, not leave it waiting');
+});
+
+test('the end of the song is passed on once, also when the player says it twice', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 199);
+  fake.t = 200;
+  fake.emit(0);
+  fake.emit(0);
+  assert.equal(seen.states.filter((code) => code === 0).length, 1);
+
+  // Sung again, it ends again.
+  player.playFrom(0);
+  fake.emit(3);
+  fake.emit(1);
+  fake.emit(0);
+  assert.equal(seen.states.filter((code) => code === 0).length, 2);
+});
+
+test('playing from a line after the end goes to that line, not to the beginning', async () => {
+  const { player } = await setup();
+  startSong(player, 199);
+  fake.t = 200;
+  fake.emit(0);
+  fake.calls.length = 0;
+  player.playFrom(60);
+  assert.deepEqual(fake.calls, [['seek', 60], ['play']]);
+  fake.t = 200;
+  assert.equal(player.time(), 60, 'the page shows where it is going, not where the player still is');
+});
+
+test('between two reports the clock runs on by itself, at the speed of the song', async () => {
+  const { player } = await setup();
+  startSong(player, 30);
+  const from = player.time();
+  assert.ok(Math.abs(from - 30) < 0.5, `it starts at ${from}`);
+  now += 400; // no fresh report from the player
+  assert.ok(Math.abs(player.time() - from - 0.4) < 0.001, `0.4 s later it reads ${player.time() - from}`);
+
+  // Never far past the last word of the player: it may have stopped to load.
+  now += 5000;
+  assert.ok(player.time() <= fake.t + 1);
+  assert.equal(player.time(), fake.t + 1);
+
+  // At another speed the clock runs at that speed.
+  fake.t = 40;
+  player.time();
+  fake.events.onPlaybackRateChange({ data: 0.5 });
+  const slow = player.time();
+  now += 600;
+  assert.ok(Math.abs(player.time() - slow - 0.3) < 0.001);
+});
+
+test('a small difference is evened out, a jump is followed at once', async () => {
+  const { player } = await setup();
+  startSong(player, 30);
+  const before = player.time();
+  now += 250;
+  fake.t = before + 0.25 + 0.1; // a tenth of a second ahead of the page's own clock
+  const nudged = player.time() - before - 0.25;
+  assert.ok(nudged > 0 && nudged < 0.1, `a part of it at a time, not all at once (${nudged})`);
+  fake.t = 90;
+  assert.equal(player.time(), 90);
+});
+
+test('right after a seek the clock waits at the new place until the player has got there', async () => {
+  const { player } = await setup();
+  startSong(player, 30);
+  player.seek(80);
+  fake.t = 30; // the first reports after a seek are old
+  assert.equal(player.time(), 80);
+  now += 500;
+  assert.equal(player.time(), 80);
+  fake.t = 80.1;
+  assert.ok(Math.abs(player.time() - 80.1) < 0.01);
+
+  // A player that never gets there is believed in the end.
+  player.seek(120);
+  fake.t = 81;
+  now += 1300;
+  assert.equal(player.time(), 81);
+});

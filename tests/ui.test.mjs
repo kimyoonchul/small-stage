@@ -1,8 +1,8 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // js/ui.js: which elements keep their own keys, and the sheet fallback for browsers without <dialog>.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isTypingTarget, openDialog, closeDialog } from '../js/ui.js';
+import { isTypingTarget, openDialog, closeDialog, toast, focusIsGone, focusFirstShown } from '../js/ui.js';
 
 /**
  * Just enough of a selector engine for the lists ui.js uses: tag names, [attr], [attr=value]
@@ -129,4 +129,64 @@ test('with showModal the browser does the work and the sheet is not marked', () 
   closeDialog(sheet);
   closeDialog(sheet);
   assert.deepEqual(sheet.calls, ['showModal', 'close']);
+});
+
+/* ---------- the message line and the focus ---------- */
+
+test('a message fades and is then taken out of the page; a newer one is left alone', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const classes = new Set();
+  const line = { textContent: '', classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } };
+  globalThis.document = { querySelector: (selector) => (selector === '#toast' ? line : null) };
+
+  toast('첫 번째', 1000);
+  assert.deepEqual([line.textContent, classes.has('is-on')], ['첫 번째', true]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual([line.textContent, classes.has('is-on')], ['첫 번째', false], 'still there while it fades');
+  t.mock.timers.tick(400);
+  assert.equal(line.textContent, '', 'a screen reader must not come across it later');
+
+  toast('두 번째', 1000);
+  t.mock.timers.tick(1200); // fading
+  toast('세 번째', 1000);
+  t.mock.timers.tick(400);
+  assert.deepEqual([line.textContent, classes.has('is-on')], ['세 번째', true], 'the old clean-up does not touch it');
+  t.mock.timers.tick(600);
+  t.mock.timers.tick(400);
+  assert.equal(line.textContent, '');
+});
+
+/** An element that is on screen or not, and takes the focus or not. */
+function focusable(shown, takes = true) {
+  return {
+    getClientRects: () => (shown ? [{}] : []),
+    focus(options) {
+      this.options = options;
+      if (takes) globalThis.document.activeElement = this;
+    },
+  };
+}
+
+test('the focus is gone when the element that has it left the screen', () => {
+  const body = focusable(true);
+  globalThis.document = { body, activeElement: body };
+  assert.equal(focusIsGone(), false, 'nothing had the focus');
+  document.activeElement = null;
+  assert.equal(focusIsGone(), false);
+  document.activeElement = focusable(true);
+  assert.equal(focusIsGone(), false);
+  document.activeElement = focusable(false);
+  assert.equal(focusIsGone(), true);
+});
+
+test('the focus goes to the first element that is on screen and takes it, without a jump of the page', () => {
+  globalThis.document = { activeElement: null };
+  const hidden = focusable(false);
+  const refuses = focusable(true, false);
+  const right = focusable(true);
+  const later = focusable(true);
+  focusFirstShown([null, undefined, hidden, refuses, right, later]);
+  assert.equal(document.activeElement, right);
+  assert.deepEqual(right.options, { preventScroll: true });
+  assert.equal(hidden.options, undefined);
 });

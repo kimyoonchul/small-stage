@@ -1,4 +1,4 @@
-// node --test tests/
+// node --test "tests/*.test.mjs"
 // js/songs.js against a stub fetch and a stub localStorage: which lyrics load, and what a
 // failed request looks like next to a song that simply has none.
 import test from 'node:test';
@@ -40,7 +40,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 const songs = await import('../js/songs.js');
-const { loadLyrics, loadPublishedLyrics, hasPublishedLyrics, loadRegistry, saveDraft } = songs;
+const { loadLyrics, loadPublishedLyrics, hasPublishedLyrics, loadRegistry, saveDraft, coverUrl } = songs;
 
 // Placeholder lines written for these tests (not from any song).
 const LRC = '[00:05.00]자리 채움 첫 줄\n[00:10.00]자리 채움 둘째 줄\n';
@@ -105,8 +105,11 @@ test('LRCLIB cannot be reached: failed, not "no lyrics"', async () => {
     'HTTP 500': reply(500, 'oops'),
     'HTTP 503': reply(503),
     'HTTP 429': reply(429, 'slow down'),
+    'HTTP 403': reply(403, '<html>this address is blocked here</html>'),
+    'HTTP 400': reply(400),
     'network error': networkError(),
     'not JSON': reply(200, '<html>sign in to this network</html>'),
+    'an empty answer': reply(200, ''),
   };
   for (const [label, lrclib] of Object.entries(broken)) {
     reset({ lrclib });
@@ -184,7 +187,7 @@ test('a cached LRCLIB copy still wins: fresh without a request, old when LRCLIB 
 
   // Eight days later the copy is old. Whatever goes wrong with LRCLIB, the copy is shown.
   t.mock.timers.setTime(Date.UTC(2026, 0, 9));
-  for (const lrclib of [reply(500), reply(429), networkError(), reply(404), reply(200, 'not json')]) {
+  for (const lrclib of [reply(500), reply(429), reply(403), networkError(), reply(200, 'not json')]) {
     requests.length = 0;
     routes.lrclib = lrclib;
     const result = await loadLyrics(remote);
@@ -198,6 +201,48 @@ test('a cached LRCLIB copy still wins: fresh without a request, old when LRCLIB 
   routes.file = reply(503);
   routes.lrclib = networkError();
   assert.deepEqual(await loadLyrics(remote), first);
+});
+
+test('an old copy goes once LRCLIB itself says that it has no timed lyrics any more', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  const gone = {
+    'HTTP 404': reply(404, '{"code":404}'),
+    'HTTP 410': reply(410),
+    'the timed lyrics were taken out': reply(200, record({ syncedLyrics: null })),
+  };
+  for (const [label, lrclib] of Object.entries(gone)) {
+    t.mock.timers.setTime(Date.UTC(2026, 0, 1));
+    reset({ lrclib: reply(200, record({ syncedLyrics: LRC })) });
+    assert.equal((await loadLyrics(remote)).lines.length, 2, label);
+    assert.ok(mem.has('smallstage:lrclib:111'), label);
+
+    t.mock.timers.setTime(Date.UTC(2026, 0, 9));
+    routes.lrclib = lrclib;
+    assert.deepEqual(await loadLyrics(remote), NONE, label);
+    assert.ok(!mem.has('smallstage:lrclib:111'), `${label}: the copy is removed, not only passed over`);
+    // Were LRCLIB to fail after that, there is nothing left to fall back on.
+    routes.lrclib = networkError();
+    assert.deepEqual(await loadLyrics(remote), FAILED, label);
+  }
+});
+
+test('an LRCLIB answer far too long for a song is neither drawn nor kept', async () => {
+  const flood = Array.from({ length: 6000 }, (_, i) => `[00:05.00]자리 채움 ${i}`).join('\n');
+  assert.ok(flood.length > 100000);
+  reset({ lrclib: reply(200, record({ syncedLyrics: flood })) });
+  assert.deepEqual(await loadLyrics(remote), NONE);
+  assert.equal(mem.size, 0, 'nothing of it is stored in the browser');
+
+  // A short answer can ask for as much: every time stamp in front of a row draws the row again.
+  const stamps = Array.from({ length: 400 }, (_, i) => `[${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}.00]`);
+  const dense = `${stamps.join('')}${'자리 채움 '.repeat(1600)}`;
+  assert.ok(dense.length < 14000);
+  reset({ lrclib: reply(200, record({ syncedLyrics: dense })) });
+  assert.deepEqual(await loadLyrics(remote), NONE);
+  assert.equal(mem.size, 0);
+  reset({ lrclib: reply(500) });
+  mem.set('smallstage:lrclib:' + remote.lrclib, JSON.stringify({ at: Date.now(), lrc: dense }));
+  assert.deepEqual(await loadLyrics(remote), FAILED, 'nor is a copy that got into the browser earlier');
 });
 
 test('a draft on this device is shown when the published lyrics cannot be loaded', async () => {
@@ -214,6 +259,20 @@ test('a draft on this device is shown when the published lyrics cannot be loaded
   const preferred = await loadLyrics(remote, { preferDraft: true });
   assert.equal(preferred.source, 'draft');
   assert.equal(requests.length, 0, 'a preview of the draft needs no request');
+});
+
+test('published lyrics come before a draft on this device unless the draft is asked for', async () => {
+  for (const [song, routesFor] of [
+    [local, { file: reply(200, OTHER_LRC) }],
+    [remote, { lrclib: reply(200, record({ syncedLyrics: LRC })) }],
+  ]) {
+    reset(routesFor);
+    saveDraft(song.id, [{ text: '자리 채움 초안 줄', t: 3, end: null }]);
+    const shown = await loadLyrics(song);
+    assert.notEqual(shown.source, 'draft', song.id);
+    assert.ok(shown.lines.length > 0, song.id);
+    assert.equal((await loadLyrics(song, { preferDraft: true })).source, 'draft', song.id);
+  }
 });
 
 test('hasPublishedLyrics asks with HEAD and the default cache mode, and reads no body', async () => {
@@ -268,6 +327,45 @@ test('loadRegistry reads the song list and rejects on an HTTP error', async () =
 
   reset({ registry: reply(500) });
   await assert.rejects(loadRegistry(), /HTTP 500/);
+});
+
+test('loadRegistry leaves out what it cannot use and keeps the rest', async (t) => {
+  const skipped = [];
+  t.mock.method(console, 'warn', (...args) => skipped.push(args[1]));
+  const good = { id: 'good-song', title: '자리 채움 곡', artist: '자리 채움', tracks: { vocal: 'BBBBBBBBBBB' } };
+  const bad = [
+    { ...good, id: '../up' },
+    { ...good, id: '한글' },
+    { ...good, id: '' },
+    { ...good, id: 'no-video', tracks: {} },
+    { ...good, id: 'whole-address', tracks: { vocal: 'https://youtu.be/BBBBBBBBBBB' } },
+    { ...good, title: '같은 id를 다시 쓴 곡' },
+    null,
+    'text',
+  ];
+  const songsIn = [
+    good,
+    ...bad,
+    { ...good, id: 'half', tracks: { mr: 'too-short', vocal: 'CCCCCCCCCCC' } },
+    { ...good, id: 'quoted-number', lrclib: '111' },
+    { ...good, id: 'with-lrclib', lrclib: 111, offset: 0.3, duration: 190, shape: 'square' },
+  ];
+  reset({ registry: reply(200, JSON.stringify({ songs: songsIn })) });
+  const { songs: list, site } = await loadRegistry();
+  assert.deepEqual(list.map((s) => s.id), ['good-song', 'half', 'quoted-number', 'with-lrclib']);
+  assert.equal(list[0].title, '자리 채움 곡', 'the first of two songs with one id is the one that stays');
+  assert.deepEqual(skipped, bad, 'each entry left out is named in the console');
+  assert.deepEqual(list[1].tracks, { vocal: 'CCCCCCCCCCC' });
+  assert.equal(list[2].lrclib, null, 'a record number in quotes is not used');
+  assert.deepEqual([list[3].lrclib, list[3].offset, list[3].duration, list[3].shape], [111, 0.3, 190, 'square']);
+  assert.deepEqual([list[0].lrclib, list[0].offset, list[0].duration, list[0].shape], [null, 0, 0, 'wide']);
+  assert.deepEqual(site, { name: '작은 무대', wordmark: 'small stage', theme: '' }, 'a list without a site part has defaults');
+});
+
+test('a cover is the thumbnail of that very video', () => {
+  assert.equal(coverUrl('BBBBBBBBBBB'), 'https://i.ytimg.com/vi/BBBBBBBBBBB/mqdefault.jpg');
+  assert.equal(coverUrl('BBBBBBBBBBB', 'sd'), 'https://i.ytimg.com/vi/BBBBBBBBBBB/sddefault.jpg');
+  assert.equal(coverUrl('BBBBBBBBBBB', 'max'), 'https://i.ytimg.com/vi/BBBBBBBBBBB/maxresdefault.jpg');
 });
 
 test('a registry that never answers rejects after the 8 s timeout', async (t) => {

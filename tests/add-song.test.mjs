@@ -1,5 +1,10 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   videoIdFrom,
   slugify,
@@ -9,6 +14,8 @@ import {
   formatRegistry,
   pickLrclibHit,
   parseArgs,
+  parseRegistry,
+  refuseClash,
 } from '../tools/add-song.mjs';
 
 test('videoIdFrom reads the id out of every common YouTube address', () => {
@@ -120,6 +127,42 @@ test('parseArgs reads --vocal and --dry-run as switches and the rest with a valu
   assert.throws(() => parseArgs(['abcDEF12_-x', '--id']), /--id 뒤에 값이 필요해요/);
 });
 
+test('parseArgs refuses what it does not know instead of going on without it', () => {
+  assert.throws(() => parseArgs(['abcDEF12_-x', '--dryrun', '--vocal']), /알 수 없는 옵션이에요: --dryrun/);
+  assert.throws(() => parseArgs(['abcDEF12_-x', '--mr=abcDEF12_-y', '--dry-run']), /알 수 없는 옵션이에요: --mr=/);
+  assert.throws(() => parseArgs(['abcDEF12_-x', '-n']), /알 수 없는 옵션이에요: -n/);
+  assert.throws(() => parseArgs(['abcDEF12_-x', '--title', '--dry-run']), /--title 뒤에 값이 필요해요/);
+  assert.throws(() => parseArgs(['abcDEF12_-x', '--mr', '--id', 'my-song']), /--mr 뒤에 값이 필요해요/);
+  // A video id may begin with dashes.
+  assert.deepEqual(parseArgs(['--abcdefghi', '--mr', '-abcdefghij']), { urls: ['--abcdefghi'], flags: { mr: '-abcdefghij' } });
+});
+
+test('parseRegistry reads a hand-edited list and names the file when it cannot', () => {
+  assert.deepEqual(parseRegistry('\uFEFF{ "songs": [] }'), { songs: [] }, 'a byte order mark is no error');
+  assert.deepEqual(parseRegistry('{ "site": {} }'), { site: {}, songs: [] });
+  assert.throws(() => parseRegistry('{ "songs": [ {}, ] }'), /data\/songs\.json 을 읽지 못했어요/);
+  assert.throws(() => parseRegistry('null'), /모양이 달라요/);
+});
+
+test('refuseClash tells a video that is in the list from an id that is taken', () => {
+  const songs = [{ id: 'small-song', title: 'Small Song', tracks: { vocal: 'aaaaaaaaaaa' } }];
+  assert.doesNotThrow(() => refuseClash(songs, { id: 'other', tracks: { vocal: 'bbbbbbbbbbb' } }));
+  assert.throws(
+    () => refuseClash(songs, { id: 'small-song', tracks: { vocal: 'bbbbbbbbbbb' } }),
+    /이미 다른 곡이 쓰는 id 예요: "Small Song".*--id/,
+  );
+  // Another --id would not help here, so it is not suggested; the way to add an MR is.
+  const again = { id: 'other', tracks: { mr: 'ccccccccccc', vocal: 'aaaaaaaaaaa' } };
+  assert.throws(
+    () => refuseClash(songs, again),
+    (err) => /이미 목록에 있어요: "Small Song"/.test(err.message) && /"mr": "ccccccccccc"/.test(err.message) && !/--id/.test(err.message),
+  );
+  assert.throws(
+    () => refuseClash(songs, { id: 'other', tracks: { vocal: 'aaaaaaaaaaa' } }),
+    (err) => !/"mr"/.test(err.message),
+  );
+});
+
 test('pickLrclibHit links a search result only when its length matches the video', () => {
   const records = [
     { id: 1, trackName: 'Small Song', artistName: 'Someone', duration: 301, syncedLyrics: '[00:01.00] placeholder' },
@@ -195,4 +238,127 @@ test('formatRegistry keeps the file compact, valid and stable', () => {
   assert.ok(text.includes('"tracks": { "mr": "aaaaaaaaaaa", "vocal": "bbbbbbbbbbb" }'));
   assert.ok(text.endsWith('}\n'));
   assert.deepEqual(JSON.parse(formatRegistry({ site: {}, songs: [] })), { site: {}, songs: [] });
+});
+
+/* ---------- the whole tool, on a copy of the site and with the network replaced ---------- */
+
+const SITE = fileURLToPath(new URL('../', import.meta.url));
+const NETWORK = `
+globalThis.fetch = async (address) => {
+  const url = new URL(String(address));
+  const id = /v=([\\w-]{11})/.exec(decodeURIComponent(url.search))?.[1];
+  if (url.hostname === 'lrclib.net') {
+    if (url.pathname === '/api/get/7') return { ok: true, status: 200, json: async () => ({ id: 7, duration: 200, syncedLyrics: '[00:01.00] placeholder' }) };
+    if (url.pathname === '/api/get/8') return { ok: true, status: 200, json: async () => ({ id: 8, duration: 200, syncedLyrics: null }) };
+    if (url.pathname === '/api/get/9') throw new TypeError('fetch failed');
+    return { ok: false, status: 404 };
+  }
+  if (url.hostname !== 'www.youtube.com') throw new Error('unexpected request: ' + url);
+  const title = id === 'INSTRUM0000' ? '[KARAOKE] Filler Song' : 'Filler Song';
+  if (url.pathname === '/oembed') return { ok: true, status: 200, json: async () => ({ title, author_name: 'Tester' }) };
+  return { ok: true, status: 200, text: async () => '"lengthSeconds":"200","playableInEmbed":' + (id !== 'NOEMBED0000') };
+};`;
+
+const copies = [];
+after(() => copies.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+function siteCopy() {
+  const dir = mkdtempSync(join(tmpdir(), 'add-song-'));
+  copies.push(dir);
+  for (const folder of ['tools', 'data']) cpSync(join(SITE, folder), join(dir, folder), { recursive: true });
+  writeFileSync(join(dir, 'network.mjs'), NETWORK);
+  return dir;
+}
+
+/** Runs the tool there. Returns its exit code, what it printed, and the songs it added. */
+function run(args, { dir = siteCopy(), script = join(dir, 'tools', 'add-song.mjs') } = {}) {
+  const list = join(dir, 'data', 'songs.json');
+  const before = readFileSync(list, 'utf8');
+  let code = 0;
+  let printed = '';
+  try {
+    const node = ['--import', pathToFileURL(join(dir, 'network.mjs')).href, script, ...args];
+    printed = execFileSync(process.execPath, node, { encoding: 'utf8', stdio: 'pipe' });
+  } catch (err) {
+    code = err.status;
+    printed = err.stdout + err.stderr;
+  }
+  const after = readFileSync(list, 'utf8');
+  if (after === before) return { code, printed, written: false, added: [] };
+  return { code, printed, written: true, added: JSON.parse(after).songs.slice(parseRegistry(before).songs.length) };
+}
+
+test('add-song writes a new song, and only then', () => {
+  const plain = run(['NEWSONG0000']);
+  assert.equal(plain.code, 0, plain.printed);
+  assert.deepEqual(plain.added, [
+    { id: 'filler-song', title: 'Filler Song', artist: 'Tester', duration: 200, tracks: { vocal: 'NEWSONG0000' } },
+  ]);
+  const both = run(['NEWSONG0000', '--mr', 'https://youtu.be/NEWSONG0001', '--id', 'mine']);
+  assert.deepEqual([both.added[0].id, both.added[0].tracks], ['mine', { mr: 'NEWSONG0001', vocal: 'NEWSONG0000' }]);
+
+  for (const args of [['NEWSONG0000', '--dry-run'], ['NEWSONG0000', '--dryrun', '--vocal'], ['NOEMBED0000'], [], ['--help']]) {
+    const result = run(args);
+    assert.equal(result.written, false, args.join(' '));
+    assert.equal(result.code, args.includes('--dry-run') || args.includes('--help') ? 0 : 1, args.join(' '));
+  }
+});
+
+test('add-song: an instrumental alone is stored as the MR, whatever its title looks like', () => {
+  const guessed = run(['INSTRUM0000']);
+  assert.deepEqual(guessed.added[0].tracks, { vocal: 'INSTRUM0000' }, 'this title is not one the guess knows');
+  const told = run(['--mr', 'INSTRUM0000', '--title', 'Filler Song']);
+  assert.equal(told.code, 0, told.printed);
+  assert.deepEqual([told.added[0].title, told.added[0].tracks], ['Filler Song', { mr: 'INSTRUM0000' }]);
+  assert.equal(run(['--mr', 'INSTRUM0000', '--vocal']).written, false);
+  const same = run(['NEWSONG0000', '--mr', 'https://youtu.be/NEWSONG0000']);
+  assert.deepEqual([same.code, same.written], [1, false]);
+  assert.match(same.printed, /같은 영상/);
+});
+
+test('add-song: a song in the list is refused with advice that helps', () => {
+  const dir = siteCopy();
+  const first = parseRegistry(readFileSync(join(dir, 'data', 'songs.json'), 'utf8')).songs.find((s) => !s.tracks.mr);
+  const again = run([first.tracks.vocal, '--mr', 'NEWSONG0001', '--id', 'other'], { dir });
+  assert.deepEqual([again.code, again.written], [1, false]);
+  assert.match(again.printed, /"mr": "NEWSONG0001"/);
+  const taken = run(['NEWSONG0000', '--id', first.id], { dir });
+  assert.deepEqual([taken.code, taken.written], [1, false]);
+  assert.match(taken.printed, /이미 다른 곡이 쓰는 id/);
+});
+
+test('add-song: --lrclib says what is wrong with the record', () => {
+  assert.equal(run(['NEWSONG0000', '--lrclib', '7']).added[0].lrclib, 7);
+  for (const [number, says] of [['404', /404번 기록이 없어요/], ['8', /싱크 가사가 들어 있지 않아요/], ['9', /연결할 수 없어서/], ['x', /숫자로/]]) {
+    const result = run(['NEWSONG0000', '--lrclib', number]);
+    assert.deepEqual([result.code, result.written], [1, false], number);
+    assert.match(result.printed, says);
+  }
+});
+
+test('add-song: a list saved by hand is read, or the broken file is named before anything is looked up', () => {
+  const dir = siteCopy();
+  const list = join(dir, 'data', 'songs.json');
+  const good = readFileSync(list, 'utf8');
+  writeFileSync(list, `\uFEFF${good}`);
+  assert.equal(run(['NEWSONG0000'], { dir }).added.length, 1);
+  writeFileSync(list, good.replace(/\]\s*\}\s*$/, ', ] }'));
+  const broken = run(['NEWSONG0000'], { dir });
+  assert.deepEqual([broken.code, broken.written], [1, false]);
+  assert.match(broken.printed, /data\/songs\.json 을 읽지 못했어요/);
+});
+
+test('add-song runs through a linked folder too', (t) => {
+  const dir = siteCopy();
+  const link = `${dir}-link`;
+  try {
+    symlinkSync(dir, link, 'junction');
+  } catch {
+    t.skip('no links here');
+    return;
+  }
+  copies.unshift(link);
+  const result = run(['--help'], { dir, script: join(link, 'tools', 'add-song.mjs') });
+  assert.equal(result.code, 0);
+  assert.match(result.printed, /사용법/);
 });
