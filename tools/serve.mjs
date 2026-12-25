@@ -61,18 +61,18 @@ for (const host of ['127.0.0.1', '::1']) {
   const server = createServer(handle);
   server.on('error', (err) => {
     if (host === '127.0.0.1') {
-      console.error(`Could not start on port ${PORT}: ${err.message}`);
+      console.error(`포트 ${PORT}번을 열지 못했어요 (${err.message}). 다른 번호를 붙여 보세요: node tools/serve.mjs ${PORT + 1}`);
       process.exit(1);
     }
     // A machine without IPv6 is fine. Another program on this port is not: "localhost" may lead there.
     if (err.code === 'EADDRINUSE') {
-      console.warn(`Port ${PORT} is also used by another program. Open http://127.0.0.1:${PORT} instead of localhost.`);
+      console.warn(`포트 ${PORT}번을 다른 프로그램도 쓰고 있어요. localhost 말고 http://127.0.0.1:${PORT} 주소로 열어 주세요.`);
     }
   });
   server.listen(PORT, host, () => {
     if (!announced) {
       announced = true;
-      console.log(`small stage -> http://localhost:${PORT}`);
+      console.log(`small stage: http://localhost:${PORT} (끝낼 때는 Ctrl+C)`);
     }
   });
 }

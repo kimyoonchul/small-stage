@@ -51,10 +51,26 @@ export function toast(message, ms = 2800) {
   }, ms);
 }
 
+/** Takes the message away before its time is up: what it says is no longer so. */
+export function hideToast() {
+  const node = $('#toast');
+  if (!node) return;
+  node.classList.remove('is-on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (node.textContent = ''), TOAST_FADE);
+}
+
+/** On screen and able to have the focus. A control that is switched off or invisible still has its box. */
+const canHold = (node) =>
+  node.getClientRects().length > 0 &&
+  !node.disabled &&
+  // (two names for one option: the first browsers with this method know only the second)
+  node.checkVisibility?.({ visibilityProperty: true, checkVisibilityCSS: true }) !== false;
+
 /** Moves the focus to the first of these that is on screen (a layout may hide some of them). */
 export function focusFirstShown(nodes) {
   for (const node of nodes) {
-    if (!node || !node.getClientRects().length) continue;
+    if (!node || !canHold(node)) continue;
     node.focus({ preventScroll: true });
     if (document.activeElement === node) return;
   }
@@ -68,8 +84,8 @@ export function focusFirstShown(nodes) {
  */
 export function focusIsGone(held = document.activeElement) {
   const now = document.activeElement;
-  if (now && now !== document.body && now.getClientRects().length) return false; // it has moved on
-  return Boolean(held && held !== document.body && !held.getClientRects().length);
+  if (now && now !== document.body && canHold(now)) return false; // it has moved on
+  return Boolean(held && held !== document.body && !canHold(held));
 }
 
 /** On a dialog that had to be opened without showModal(): no top layer and no ::backdrop there. */

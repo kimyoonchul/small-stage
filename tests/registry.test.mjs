@@ -13,7 +13,7 @@ import { parseLrc } from '../js/lrc.js';
 import { THEMES } from '../js/themes.js';
 
 const at = (rel) => fileURLToPath(new URL(`../${rel}`, import.meta.url));
-const listText = readFileSync(at('data/songs.json'), 'utf8');
+const listText = readFileSync(at('data/songs.json'), 'utf8').replace(/^\uFEFF/, ''); // no error: the page reads past it
 const page = readFileSync(at('index.html'), 'utf8');
 
 /** data/songs.json the way the page gets it. */
@@ -23,14 +23,16 @@ async function published() {
 }
 
 test('data/songs.json is valid JSON', () => {
-  assert.doesNotThrow(() => JSON.parse(listText), 'a missing or trailing comma stops the whole list from loading');
+  // One slip stops the whole list from loading: a comma or a quote missing or too many, a + before a number.
+  assert.doesNotThrow(() => JSON.parse(listText), 'data/songs.json: look for a comma, a quote or a + sign (0.3, not +0.3)');
 });
 
 test('the page can use every song in the list, with every detail written there', async (t) => {
   const complaints = t.mock.method(console, 'warn', () => {});
   const raw = JSON.parse(listText).songs;
   const { songs } = await published();
-  assert.equal(complaints.mock.callCount(), 0, 'no entry is left out');
+  const leftOut = complaints.mock.calls.map((call) => (call.arguments[1] || {}).id || call.arguments[1]);
+  assert.deepEqual(leftOut, [], 'left out of the page: an id that is missing, unusual or used twice, or no 11-character video id');
   assert.deepEqual(songs.map((s) => s.id), raw.map((s) => s.id));
   const known = ['id', 'title', 'artist', 'album', 'released', 'duration', 'shape', 'tracks', 'credits', 'offset', 'lrclib'];
   raw.forEach((entry, i) => {

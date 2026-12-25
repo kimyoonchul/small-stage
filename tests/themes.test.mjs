@@ -100,6 +100,22 @@ const { themeParams, THEMES } = await loadThemes();
 const KNOWN = THEMES.map((t) => t.id);
 const [FIRST, SECOND, THIRD] = KNOWN;
 
+/* ---------- the list ---------- */
+
+test('every theme in js/themes.js is complete and has its colours in css/themes.css', () => {
+  const css = readFileSync(fileURLToPath(new URL('../css/themes.css', import.meta.url)), 'utf8');
+  assert.equal(new Set(KNOWN).size, KNOWN.length, 'no id is used twice');
+  for (const theme of THEMES) {
+    const label = `${theme.id || theme.name} in js/themes.js`;
+    assert.match(String(theme.id), /^[a-z][a-z0-9-]*$/, `${label}: id`);
+    for (const field of ['name', 'desc']) assert.ok(theme[field] && typeof theme[field] === 'string', `${label}: ${field}`);
+    assert.match(String(theme.color), /^#[0-9a-f]{6}$/i, `${label}: color, as #rrggbb`);
+    assert.ok(Array.isArray(theme.fonts), `${label}: fonts is a list, [] when the theme needs none`);
+    for (const href of theme.fonts) assert.match(href, /^https:\/\//, `${label}: fonts`);
+    assert.ok(css.includes(`\n[data-theme='${theme.id}'] {`), `${theme.id}: no block of its own in css/themes.css`);
+  }
+});
+
 /* ---------- the rule ---------- */
 
 test('?theme= is read before the hash and after it, before the hash first', () => {

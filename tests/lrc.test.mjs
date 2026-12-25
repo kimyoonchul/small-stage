@@ -209,6 +209,23 @@ test('estimatePace falls back to a default for very short songs', () => {
   assert.equal(pace, 0.42);
 });
 
+test('characters that show nothing are read past', () => {
+  // Copied from web pages and chats: zero-width ones, and the Hangul filler that keeps a row open.
+  const { lines } = parseLrc(`\uFEFF\u200B[00:10.00]\u200B${A}\u2060\n\u200B[00:15.00]\n\u3164\n[00:20.00]${B}\u3164\n[00:25.00]\u200B`);
+  assert.deepEqual(
+    lines.map((l) => [l.text, l.t, l.end]),
+    [
+      [A, 10, 15],
+      [B, 20, 25],
+    ],
+  );
+  assert.deepEqual(splitPlainLyrics(`${A}\u200B\n\u200B\n\u3164 \uFFA0\n\u2800\n${B}`), [A, B]);
+  // One of them inside a word would keep two lines that look the same from being the same.
+  assert.deepEqual(splitPlainLyrics('하\u200B나 둘'), ['하나 둘']);
+  // An emoji of several people is held together by a character that shows nothing: that one stays.
+  assert.deepEqual(splitPlainLyrics('\u{1F469}\u200D\u{1F467} 둘'), ['\u{1F469}\u200D\u{1F467} 둘']);
+});
+
 test('splitPlainLyrics drops blanks, tags and stray timestamps', () => {
   const rows = splitPlainLyrics(`\n[ti:제목]\n  ${A}  \n\n[00:12.00]${B}\n<00:01.00>${C}\n`);
   assert.deepEqual(rows, [A, B, C]);

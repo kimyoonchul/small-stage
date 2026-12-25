@@ -26,6 +26,7 @@ import {
   icon,
   setIcon,
   toast,
+  hideToast,
   focusFirstShown,
   focusIsGone,
   openDialog,
@@ -298,6 +299,7 @@ async function showPlay(view, song, params, token) {
   if (view === 'stage') {
     await loadStage(song, token);
   } else {
+    els.lyricsStatus.textContent = ''; // it was about the stage
     // Until the lyrics are here the studio must not show, time or save the song before this one.
     studio.enter(song);
     const published = await loadPublishedLyrics(song);
@@ -536,6 +538,7 @@ function paintStageLyrics(song, result) {
     state.firstLine = result.lines[0].t;
     state.userShift = savedShift(song);
   }
+  if (!has) state.firstLine = null; // nothing here to tune, even if there was a moment ago
   paintShift();
   if (!tunable()) setTuner(false);
 
@@ -604,7 +607,7 @@ function songLink(song) {
 /* ---------- player ---------- */
 
 const TAP_HINT = '재생이 시작되지 않으면 영상 속 재생 버튼을 한 번 눌러 주세요.';
-const TAP_HINT_IN_APP = ' 메신저 앱 안에서 열었다면 Safari나 Chrome에서 여는 편이 더 잘 돼요.';
+const TAP_HINT_IN_APP = ' 메신저 앱 안에서 보고 있다면 Safari나 Chrome에서 열어 보세요.';
 const AD_NOTE = '광고가 끝나면 노래가 바로 시작돼요.';
 
 /**
@@ -832,7 +835,8 @@ function lyricShift() {
 function paintShift() {
   const v = userShift();
   els.shiftValue.textContent = v === 0 ? '0.0초' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}초`;
-  els.shiftReset.disabled = v === 0;
+  // Not the disabled attribute: pressing it is what switches it off, and it would lose the focus.
+  els.shiftReset.setAttribute('aria-disabled', v === 0 ? 'true' : 'false');
   els.btnSync.classList.toggle('is-set', v !== 0);
   // Disabled, not hidden: the row of buttons keeps its shape.
   els.btnSync.disabled = !tunable();
@@ -891,17 +895,23 @@ function frame() {
  */
 function fitTicket() {
   const { ticket, ticketName } = els;
-  // While it is typed in the name keeps its size: iPhones zoom in on a field with small text.
   ticketName.style.fontSize = '';
-  if (document.activeElement !== ticketName && ticketName.clientWidth) {
+  const room = ticketName.clientWidth;
+  if (room) {
     const style = getComputedStyle(ticketName);
     const size = parseFloat(style.fontSize);
+    const spacing = parseFloat(style.letterSpacing) || 0;
     const pen = document.createElement('canvas').getContext('2d');
     pen.font = `${style.fontStyle} ${style.fontWeight} ${size}px ${style.fontFamily}`;
-    const needs = pen.measureText(ticketName.value).width + ticketName.value.length * (parseFloat(style.letterSpacing) || 0) + 2;
-    if (needs > ticketName.clientWidth) {
-      ticketName.style.fontSize = `${Math.max(size * 0.6, (size * ticketName.clientWidth) / needs).toFixed(1)}px`;
-    }
+    /** The font size at which this text is no wider than the field; '' when it fits as it is. */
+    const fitting = (text) => {
+      const needs = pen.measureText(text).width + text.length * spacing + 2;
+      return needs > room ? `${Math.max(size * 0.5, (size * room) / needs).toFixed(1)}px` : '';
+    };
+    // While it is typed in the field keeps its size: iPhones zoom in on a field with small text.
+    // So the prompt of an empty field has a size of its own.
+    if (document.activeElement !== ticketName) ticketName.style.fontSize = fitting(ticketName.value);
+    ticketName.style.setProperty('--prompt-size', fitting(ticketName.placeholder));
   }
   const tear = $('.ticket__tear', ticket);
   const below = ticket.offsetHeight - tear.offsetTop - tear.offsetHeight / 2;
@@ -1029,6 +1039,7 @@ function wire() {
   els.lyricsRetry.addEventListener('click', async () => {
     const song = state.song;
     if (!song || state.view !== 'stage' || state.lyricsBusy) return; // one request at a time
+    hideToast(); // "아직 가사를 불러오지 못했어요" from the press before
     const token = state.nav;
     await loadStage(song, token);
     if (token !== state.nav || els.stageFailed.hidden) return;
@@ -1076,9 +1087,12 @@ function wire() {
   els.ticketName.addEventListener('input', () => store.set('name', els.ticketName.value.slice(0, 12)));
   els.ticketName.addEventListener('focus', fitTicket);
   els.ticketName.addEventListener('blur', fitTicket);
-  window.addEventListener('resize', () => {
+  const refitTicket = () => {
     if (els.ending.hasAttribute('open')) fitTicket();
-  });
+  };
+  window.addEventListener('resize', refitTicket);
+  // A theme's own font may still be on its way when its first ticket opens.
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refitTicket);
   // "Done" on a phone keyboard: put the keyboard away so the ticket can be captured.
   els.ticketName.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) els.ticketName.blur();

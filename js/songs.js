@@ -6,7 +6,7 @@
  *   2. LRCLIB                 only when the registry entry names an LRCLIB track id
  *   3. this browser's draft   work in progress from the sync studio (this device only)
  */
-import { parseLrc } from './lrc.js';
+import { parseLrc, readable } from './lrc.js';
 import { store } from './store.js';
 
 const SONG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -122,9 +122,9 @@ export function loadDraft(songId) {
   const saved = store.get(draftKey(songId));
   if (!saved || !Array.isArray(saved.lines)) return null;
   const lines = saved.lines
-    .filter((l) => l && typeof l.text === 'string' && l.text.trim())
+    .filter((l) => l && typeof l.text === 'string' && readable(l.text).trim())
     .map((l) => ({
-      text: l.text.trim(),
+      text: readable(l.text).trim(),
       t: Number.isFinite(l.t) ? l.t : null,
       end: Number.isFinite(l.end) ? l.end : null,
     }));

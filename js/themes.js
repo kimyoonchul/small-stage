@@ -1,6 +1,7 @@
 /**
  * Theme presets. The look of each lives in css/themes.css under [data-theme="id"];
  * this file only lists them, loads their web fonts and runs the picker.
+ * Every entry needs all five fields; a theme without web fonts of its own has `fonts: []`.
  */
 import { store } from './store.js';
 import { $, el, icon, openDialog, closeDialog, wireDialog } from './ui.js';

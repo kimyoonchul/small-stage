@@ -16,7 +16,8 @@
 // lyrics database) whether synced lyrics already exist. If they do, the song works at once;
 // if not, time the lyrics in the site's sync studio and put the file in lyrics/.
 // Releases are sometimes filed on LRCLIB under an English title; search lrclib.net by hand
-// and pass the record number with --lrclib when that happens.
+// and pass the record number with --lrclib when that happens (or, for a song that is in the
+// list already, write it there as "lrclib").
 import { realpathSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -70,7 +71,7 @@ export function chooseId({ flagId, title, videoId }) {
   if (flagId !== undefined) {
     // The id is the shared link and a file name: never repair it silently.
     if (!SONG_ID.test(flagId)) {
-      throw new Error(`--id 는 영문, 숫자, -, _ 만 쓸 수 있어요 (첫 글자는 영문이나 숫자, 64자까지). 받은 값: "${flagId}"`);
+      throw new Error(`--id에는 영문, 숫자, -, _ 만 쓸 수 있어요 (첫 글자는 영문이나 숫자, 64자까지). 받은 값: "${flagId}"`);
     }
     return { id: flagId, fromVideo: false };
   }
@@ -272,9 +273,9 @@ export function parseRegistry(text) {
   try {
     registry = JSON.parse(text.replace(/^\uFEFF/, '')); // some editors save with a byte order mark
   } catch (err) {
-    throw new Error(`data/songs.json 을 읽지 못했어요. 쉼표나 따옴표가 빠지거나 남지 않았는지 확인해 주세요. (${err.message})`);
+    throw new Error(`data/songs.json을 읽지 못했어요. 쉼표나 따옴표가 빠지거나 남지 않았는지 확인해 주세요. (${err.message})`);
   }
-  if (!registry || typeof registry !== 'object') throw new Error('data/songs.json 의 모양이 달라요. { "site": …, "songs": [ … ] } 이어야 해요.');
+  if (!registry || typeof registry !== 'object') throw new Error('data/songs.json의 모양이 달라요. { "site": …, "songs": [ … ] } 이어야 해요.');
   if (!Array.isArray(registry.songs)) registry.songs = [];
   return registry;
 }
@@ -288,12 +289,15 @@ export function refuseClash(songs, entry) {
     // Which version a visitor hears first depends on this line, so the owner adds it.
     const { mr } = entry.tracks;
     if (mr && !(same.tracks || {}).mr && !Object.values(same.tracks || {}).includes(mr)) {
-      message += `\n반주(MR)를 더하려면 data/songs.json 에서 이 곡의 "tracks" 안에 "mr": "${mr}" 를 넣어 주세요.`;
+      message += `\n반주(MR)를 더하려면 data/songs.json에서 이 곡의 "tracks" 안에 "mr": "${mr}" 항목을 넣어 주세요.`;
+    }
+    if (entry.lrclib && !same.lrclib) {
+      message += `\n싱크 가사를 연결하려면 data/songs.json에서 이 곡에 "lrclib": ${entry.lrclib} 항목을 넣어 주세요.`;
     }
     throw new Error(message);
   }
   const taken = songs.find((s) => s.id === entry.id);
-  if (taken) throw new Error(`"${entry.id}" 는 이미 다른 곡이 쓰는 id 예요: "${taken.title}". 다른 id 를 쓰려면 --id 를 붙여 주세요.`);
+  if (taken) throw new Error(`이미 다른 곡이 쓰는 id예요: "${entry.id}" ("${taken.title}"). --id로 다른 id를 정해 주세요.`);
 }
 
 async function main() {
@@ -304,7 +308,7 @@ async function main() {
     console.log('반주 영상만 있는 곡: node tools/add-song.mjs --mr <반주 영상 주소>');
     process.exit(flags.help ? 0 : 1);
   }
-  if (onlyMr && flags.vocal) throw new Error('--vocal 과 --mr 을 같은 영상에 함께 쓸 수는 없어요.');
+  if (onlyMr && flags.vocal) throw new Error('--vocal과 --mr을 같은 영상에 함께 쓸 수는 없어요.');
 
   // Before anything is looked up: a list that cannot be read would throw that work away.
   const registry = parseRegistry(await readFile(REGISTRY, 'utf8'));
@@ -327,7 +331,7 @@ async function main() {
     console.warn(
       video.description
         ? '! 영상 길이를 읽지 못했어요. 곡 길이가 빠진 채로 들어가요.'
-        : '! 영상 길이와 설명을 읽지 못했어요. 곡 길이, 앨범, 크레딧이 빠진 채로 들어가요. 잠시 뒤에 다시 해 보거나 data/songs.json 에 직접 적어 주세요.',
+        : '! 영상 길이와 설명을 읽지 못했어요. 곡 길이, 앨범, 크레딧이 빠진 채로 들어가요. 잠시 뒤에 다시 해 보거나 data/songs.json에 직접 적어 주세요.',
     );
   }
   if (mrVideo && !mrVideo.duration) console.warn('! --mr 영상의 길이를 읽지 못해서 두 영상의 길이가 같은지 확인하지 못했어요.');
@@ -345,7 +349,7 @@ async function main() {
   } else if (onlyMr) tracks.mr = video.id;
   else if (named.instrumental) {
     tracks.mr = video.id;
-    console.warn('! 제목이 반주 영상처럼 보여서 MR 로 넣어요. 보컬이 들어간 원곡이면 --vocal 을 붙여 주세요.');
+    console.warn('! 제목이 반주 영상처럼 보여서 MR로 넣어요. 보컬이 들어간 원곡이면 --vocal을 붙여 주세요.');
     rerunHint = true;
   } else tracks.vocal = video.id;
 
@@ -356,7 +360,7 @@ async function main() {
   const chosen = chooseId({ flagId: flags.id, title, videoId: video.id });
   const id = chosen.id;
   if (chosen.fromVideo) {
-    console.warn(`! 제목으로 영문 id 를 만들 수 없어서 영상 id 를 써요 (#/s/${id}). 읽기 쉬운 링크를 원하면 --id <영문 id> 를 붙여 주세요.`);
+    console.warn(`! 제목으로 영문 id를 만들 수 없어서 영상 id를 써요 (#/s/${id}). 읽기 쉬운 링크를 원하면 --id <영문 id> 옵션을 붙여 주세요.`);
     rerunHint = true;
   }
 
@@ -401,15 +405,15 @@ async function main() {
   registry.songs.push(entry);
   await writeFile(REGISTRY, formatRegistry(registry), 'utf8');
 
-  console.log(`\n"${title}" 을(를) 목록에 넣었어요.`);
+  console.log(`\n목록에 넣었어요: "${title}"`);
   // Running again as it is would stop at "이미 목록에 있어요".
-  if (rerunHint) console.log('위 안내대로 옵션을 바꿔 다시 넣으려면 data/songs.json 에서 이 곡을 먼저 지워 주세요.');
+  if (rerunHint) console.log('위 안내대로 옵션을 바꿔 다시 넣으려면 data/songs.json에서 이 곡을 먼저 지워 주세요.');
   console.log(
     lrclib
       ? '싱크 가사가 LRCLIB에 있어서 바로 부를 수 있어요.'
       : candidate
-        ? `싱크 가사는 아직 연결하지 않았어요. LRCLIB ${candidate.id}번이 같은 버전이면 data/songs.json 의 이 곡에 "lrclib": ${candidate.id} 줄을 넣어도 돼요. 아니면 사이트에서 #/studio/${id} 를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 로 넣어 주세요.`
-        : `공개된 싱크 가사는 찾지 못했어요. 사이트에서 #/studio/${id} 를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 로 넣어 주세요.\n(영어 제목으로 올라가 있을 수도 있어요. lrclib.net 에서 찾으면 --lrclib <번호> 로 연결할 수 있어요.)`,
+        ? `싱크 가사는 아직 연결하지 않았어요. LRCLIB ${candidate.id}번이 같은 버전이면 data/songs.json의 이 곡에 "lrclib": ${candidate.id} 항목을 넣어도 돼요. 아니면 사이트에서 #/studio/${id} 주소를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 자리에 넣어 주세요.`
+        : `공개된 싱크 가사는 찾지 못했어요. 사이트에서 #/studio/${id} 주소를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 자리에 넣어 주세요.\n(영어 제목으로 올라가 있을 수도 있어요. lrclib.net에서 찾으면 data/songs.json의 이 곡에 "lrclib": <번호> 항목을 넣어 연결할 수 있어요.)`,
   );
 }
 

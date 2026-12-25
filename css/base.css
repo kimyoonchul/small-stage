@@ -2448,6 +2448,7 @@ button.sheet__link {
 
 .ticket__singer input::placeholder {
   color: var(--ticket-muted);
+  font-size: var(--prompt-size, 1em); /* js/app.js: smaller where the field is too narrow for it */
   font-weight: 500;
   opacity: 0.8;
 }
@@ -3092,6 +3093,10 @@ button.sheet__link {
   .steps__tab.is-on .steps__n {
     background: HighlightText;
     color: Highlight;
+  }
+
+  :root[data-theme] .iconbtn.is-set {
+    color: Highlight; /* over the colour a theme gives it */
   }
 
   .syncrow.is-cursor {

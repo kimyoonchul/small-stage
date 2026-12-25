@@ -2,7 +2,7 @@
 // js/ui.js: which elements keep their own keys, and the sheet fallback for browsers without <dialog>.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isTypingTarget, openDialog, closeDialog, toast, focusIsGone, focusFirstShown } from '../js/ui.js';
+import { isTypingTarget, openDialog, closeDialog, toast, hideToast, focusIsGone, focusFirstShown } from '../js/ui.js';
 
 /**
  * Just enough of a selector engine for the lists ui.js uses: tag names, [attr], [attr=value]
@@ -154,6 +154,18 @@ test('a message fades and is then taken out of the page; a newer one is left alo
   t.mock.timers.tick(600);
   t.mock.timers.tick(400);
   assert.equal(line.textContent, '');
+
+  // Taken away early, because what it says is no longer so.
+  toast('네 번째', 5000);
+  hideToast();
+  assert.deepEqual([line.textContent, classes.has('is-on')], ['네 번째', false], 'it fades like any other');
+  t.mock.timers.tick(400);
+  assert.equal(line.textContent, '');
+  toast('다섯 번째', 1000);
+  hideToast();
+  toast('여섯 번째', 1000);
+  t.mock.timers.tick(400);
+  assert.deepEqual([line.textContent, classes.has('is-on')], ['여섯 번째', true], 'its clean-up does not touch the next one');
 });
 
 /** An element that is on screen or not, and takes the focus or not. */
@@ -177,16 +189,25 @@ test('the focus is gone when the element that has it left the screen', () => {
   assert.equal(focusIsGone(), false);
   document.activeElement = focusable(false);
   assert.equal(focusIsGone(), true);
+  // Switched off or made invisible it keeps its box, and its keys go nowhere all the same.
+  document.activeElement = { ...focusable(true), disabled: true };
+  assert.equal(focusIsGone(), true);
+  document.activeElement = { ...focusable(true), checkVisibility: () => false };
+  assert.equal(focusIsGone(), true);
+  document.activeElement = { ...focusable(true), checkVisibility: () => true };
+  assert.equal(focusIsGone(), false);
 });
 
 test('the focus goes to the first element that is on screen and takes it, without a jump of the page', () => {
   globalThis.document = { activeElement: null };
   const hidden = focusable(false);
+  const off = { ...focusable(true), disabled: true };
   const refuses = focusable(true, false);
   const right = focusable(true);
   const later = focusable(true);
-  focusFirstShown([null, undefined, hidden, refuses, right, later]);
+  focusFirstShown([null, undefined, hidden, off, refuses, right, later]);
   assert.equal(document.activeElement, right);
   assert.deepEqual(right.options, { preventScroll: true });
   assert.equal(hidden.options, undefined);
+  assert.equal(off.options, undefined);
 });

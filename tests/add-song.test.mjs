@@ -1,7 +1,7 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -114,7 +114,7 @@ test('chooseId keeps a valid --id as it is and refuses an invalid one', () => {
   assert.deepEqual(chooseId({ flagId: 'my-song_2', title: 'Small Song', videoId }), { id: 'my-song_2', fromVideo: false });
   assert.deepEqual(chooseId({ flagId: 'My-Song', title: '한글 제목', videoId }), { id: 'My-Song', fromVideo: false });
   for (const flagId of ['내 노래', 'my song', 'a.v2', '-song', '_song', '', 'a/b', 'a'.repeat(65)]) {
-    assert.throws(() => chooseId({ flagId, title: 'Small Song', videoId }), /--id 는 영문, 숫자, -, _ 만 쓸 수 있어요/, JSON.stringify(flagId));
+    assert.throws(() => chooseId({ flagId, title: 'Small Song', videoId }), /--id에는 영문, 숫자, -, _ 만 쓸 수 있어요/, JSON.stringify(flagId));
   }
 });
 
@@ -140,7 +140,7 @@ test('parseArgs refuses what it does not know instead of going on without it', (
 test('parseRegistry reads a hand-edited list and names the file when it cannot', () => {
   assert.deepEqual(parseRegistry('\uFEFF{ "songs": [] }'), { songs: [] }, 'a byte order mark is no error');
   assert.deepEqual(parseRegistry('{ "site": {} }'), { site: {}, songs: [] });
-  assert.throws(() => parseRegistry('{ "songs": [ {}, ] }'), /data\/songs\.json 을 읽지 못했어요/);
+  assert.throws(() => parseRegistry('{ "songs": [ {}, ] }'), /data\/songs\.json을 읽지 못했어요/);
   assert.throws(() => parseRegistry('null'), /모양이 달라요/);
 });
 
@@ -149,7 +149,7 @@ test('refuseClash tells a video that is in the list from an id that is taken', (
   assert.doesNotThrow(() => refuseClash(songs, { id: 'other', tracks: { vocal: 'bbbbbbbbbbb' } }));
   assert.throws(
     () => refuseClash(songs, { id: 'small-song', tracks: { vocal: 'bbbbbbbbbbb' } }),
-    /이미 다른 곡이 쓰는 id 예요: "Small Song".*--id/,
+    /이미 다른 곡이 쓰는 id예요: "small-song" \("Small Song"\).*--id/,
   );
   // Another --id would not help here, so it is not suggested; the way to add an MR is.
   const again = { id: 'other', tracks: { mr: 'ccccccccccc', vocal: 'aaaaaaaaaaa' } };
@@ -159,8 +159,12 @@ test('refuseClash tells a video that is in the list from an id that is taken', (
   );
   assert.throws(
     () => refuseClash(songs, { id: 'other', tracks: { vocal: 'aaaaaaaaaaa' } }),
-    (err) => !/"mr"/.test(err.message),
+    (err) => !/"mr"/.test(err.message) && !/lrclib/.test(err.message),
   );
+  // The same for synced lyrics found on LRCLIB after the song was added.
+  const later = { id: 'other', lrclib: 7, tracks: { vocal: 'aaaaaaaaaaa' } };
+  assert.throws(() => refuseClash(songs, later), /data\/songs\.json에서 이 곡에 "lrclib": 7 항목을/);
+  assert.throws(() => refuseClash([{ ...songs[0], lrclib: 5 }], later), (err) => !/lrclib/.test(err.message));
 });
 
 test('pickLrclibHit links a search result only when its length matches the video', () => {
@@ -259,13 +263,21 @@ globalThis.fetch = async (address) => {
   return { ok: true, status: 200, text: async () => '"lengthSeconds":"200","playableInEmbed":' + (id !== 'NOEMBED0000') };
 };`;
 
+/** A list of their own: these tests must not depend on the songs the site has today. */
+const LIST = formatRegistry({
+  site: { name: '작은 무대', wordmark: 'small stage', theme: 'butter' },
+  songs: [{ id: 'first-song', title: '연습 노래', artist: '연습 가수', duration: 190, tracks: { vocal: 'FIRSTSONG01' } }],
+});
+
 const copies = [];
 after(() => copies.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
 function siteCopy() {
   const dir = mkdtempSync(join(tmpdir(), 'add-song-'));
   copies.push(dir);
-  for (const folder of ['tools', 'data']) cpSync(join(SITE, folder), join(dir, folder), { recursive: true });
+  cpSync(join(SITE, 'tools'), join(dir, 'tools'), { recursive: true });
+  mkdirSync(join(dir, 'data'));
+  writeFileSync(join(dir, 'data', 'songs.json'), LIST);
   writeFileSync(join(dir, 'network.mjs'), NETWORK);
   return dir;
 }
@@ -318,11 +330,13 @@ test('add-song: an instrumental alone is stored as the MR, whatever its title lo
 
 test('add-song: a song in the list is refused with advice that helps', () => {
   const dir = siteCopy();
-  const first = parseRegistry(readFileSync(join(dir, 'data', 'songs.json'), 'utf8')).songs.find((s) => !s.tracks.mr);
-  const again = run([first.tracks.vocal, '--mr', 'NEWSONG0001', '--id', 'other'], { dir });
+  const again = run(['FIRSTSONG01', '--mr', 'NEWSONG0001', '--id', 'other'], { dir });
   assert.deepEqual([again.code, again.written], [1, false]);
   assert.match(again.printed, /"mr": "NEWSONG0001"/);
-  const taken = run(['NEWSONG0000', '--id', first.id], { dir });
+  const later = run(['FIRSTSONG01', '--id', 'other', '--lrclib', '7'], { dir });
+  assert.deepEqual([later.code, later.written], [1, false]);
+  assert.match(later.printed, /"lrclib": 7/);
+  const taken = run(['NEWSONG0000', '--id', 'first-song'], { dir });
   assert.deepEqual([taken.code, taken.written], [1, false]);
   assert.match(taken.printed, /이미 다른 곡이 쓰는 id/);
 });
@@ -345,7 +359,7 @@ test('add-song: a list saved by hand is read, or the broken file is named before
   writeFileSync(list, good.replace(/\]\s*\}\s*$/, ', ] }'));
   const broken = run(['NEWSONG0000'], { dir });
   assert.deepEqual([broken.code, broken.written], [1, false]);
-  assert.match(broken.printed, /data\/songs\.json 을 읽지 못했어요/);
+  assert.match(broken.printed, /data\/songs\.json을 읽지 못했어요/);
 });
 
 test('add-song runs through a linked folder too', (t) => {

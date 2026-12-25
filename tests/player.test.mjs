@@ -344,6 +344,25 @@ test('a lyric line tapped while the start is under way does not load the song ag
   assert.deepEqual(fake.did('seek'), [['seek', 30]]);
 });
 
+test('starting from a position while an ad stands paused lets the ad go on', async () => {
+  const { player } = await setup();
+  startAd(player);
+  const asked = fake.did('play').length;
+  player.playFrom(0); // the ad is running: nothing to do but wait
+  assert.equal(fake.did('play').length, asked);
+
+  player.pause();
+  player.playFrom(30); // "from the start", or a lyric line tapped
+  assert.equal(fake.did('play').length, asked + 1, 'or nothing would ever play');
+  assert.equal(fake.did('load').length, 0, 'the same ad goes on');
+  assert.equal(player.isStarting(), true);
+  assert.equal(player.time(), 30);
+  fake.t = 0.1;
+  fake.emit(3);
+  fake.emit(1);
+  assert.deepEqual(fake.did('seek'), [['seek', 30]]);
+});
+
 test('a lyric line tapped before the player has answered loads the song at that point', async () => {
   const { player } = await setup();
   player.play(); // still cued: there is no ad or start to protect yet

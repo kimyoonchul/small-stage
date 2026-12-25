@@ -8,7 +8,7 @@
  * Line times are lyric time: the player's clock plus the song's offset, which is what the
  * stage draws against and what an .lrc file holds.
  */
-import { parseLrc, serializeLrc, splitPlainLyrics, formatClock } from './lrc.js';
+import { parseLrc, serializeLrc, splitPlainLyrics, readable, formatClock } from './lrc.js';
 import { PS } from './player.js';
 import { loadDraft, saveDraft, clearDraft, lyricsPath } from './songs.js';
 import { store } from './store.js';
@@ -41,20 +41,36 @@ export function stamp(seconds) {
 /**
  * Keep the times of lines whose text survived an edit of the lyrics.
  *
- * Old and new texts are aligned on their longest common subsequence, so a line added or
- * removed in the middle does not shift every time after it. Lines between two matches keep
- * their times by position only when as many were replaced as there were (a typo fix);
- * otherwise there is no telling which is which and they have to be timed again.
+ * What both begin with is paired first, and what both end with if nothing else is left of the new
+ * text: one stretch was taken out. (Where a line was written once more, the end would take the copy
+ * for the original above it.) The rest is aligned so that as many lines as possible are the same
+ * and then, as far as that leaves a choice, as many as possible take each other's place. A line
+ * added or removed in the middle does not shift every time after it, and a corrected line is not
+ * taken for the neighbour that has read the same all along.
+ *
+ * Lines between two matches keep their times by position only when as many were replaced as there
+ * were (a typo fix); otherwise there is no telling which is which and they have to be timed again.
  */
 export function reconcile(oldLines, newTexts) {
-  const n = oldLines.length;
-  const m = newTexts.length;
-  // common[i][j]: how many lines oldLines[i..] and newTexts[j..] have in common, in order
-  const common = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      common[i][j] =
-        oldLines[i].text === newTexts[j] ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+  const same = (i, j) => oldLines[i].text === newTexts[j];
+  let n = oldLines.length;
+  let m = newTexts.length;
+  let head = 0;
+  while (head < n && head < m && same(head, head)) head += 1;
+  let tail = 0;
+  while (head + tail < n && head + tail < m && same(n - 1 - tail, m - 1 - tail)) tail += 1;
+  if (head + tail === m) {
+    n -= tail;
+    m -= tail;
+  }
+  // best[i][j]: what the best pairing of oldLines[i..n] with newTexts[j..m] is worth. A pair of
+  // the same line counts for more than all the replaced ones together.
+  const SAME = Math.min(n, m) + 1;
+  const worth = (i, j) => (same(i, j) ? SAME : 1);
+  const best = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= head; i--) {
+    for (let j = m - 1; j >= head; j--) {
+      best[i][j] = Math.max(best[i + 1][j + 1] + worth(i, j), best[i + 1][j], best[i][j + 1]);
     }
   }
 
@@ -63,22 +79,26 @@ export function reconcile(oldLines, newTexts) {
     out[j].t = oldLines[i].t;
     out[j].end = oldLines[i].end;
   };
-  let i = 0;
-  let j = 0;
-  let runOld = 0; // where the unmatched stretch before the next match begins
-  let runNew = 0;
+  for (let k = 0; k < head; k++) keep(k, k);
+  for (let k = n; k < oldLines.length; k++) keep(k, k - n + m);
+  let i = head;
+  let j = head;
+  let runOld = head; // where the unmatched stretch before the next match begins
+  let runNew = head;
   const closeRun = (endOld, endNew) => {
     if (endOld - runOld === endNew - runNew) for (let k = 0; k < endOld - runOld; k++) keep(runOld + k, runNew + k);
   };
   while (i < n && j < m) {
-    if (oldLines[i].text === newTexts[j]) {
-      closeRun(i, j);
-      keep(i, j);
+    if (best[i][j] === best[i + 1][j + 1] + worth(i, j)) {
+      if (same(i, j)) {
+        closeRun(i, j);
+        keep(i, j);
+        runOld = i + 1;
+        runNew = j + 1;
+      }
       i += 1;
       j += 1;
-      runOld = i;
-      runNew = j;
-    } else if (common[i + 1][j] >= common[i][j + 1]) i += 1;
+    } else if (best[i + 1][j] >= best[i][j + 1]) i += 1;
     else j += 1;
   }
   closeRun(n, m);
@@ -108,7 +128,7 @@ export function linesFromText(raw, oldLines) {
 
   const out = timed.map((line) => ({ ...line, tagged: true }));
   let above = null; // the tagged line over the row being read
-  for (const row of String(raw ?? '').split(/\r\n|\r|\n/)) {
+  for (const row of readable(raw).split(/\r\n|\r|\n/)) {
     const text = tidyText(row);
     if (!text) continue; // empty, a metadata tag, or an end marker
     const stamped = leadingTime(row.trim());
@@ -129,12 +149,12 @@ export function linesFromText(raw, oldLines) {
     out.map((l) => l.text),
   );
   // The list is in singing order, so a time remembered from before the edit has to fit between
-  // its neighbours. A tag that was just typed wins over it.
+  // its neighbours, or be the same as theirs (two voices). A tag that was just typed wins over it.
   let last = -Infinity;
   out.forEach((line, i) => {
     if (!line.tagged && kept[i].t != null) {
       const next = out.slice(i + 1).find((l) => l.tagged);
-      if (kept[i].t > last && (!next || kept[i].t < next.t)) {
+      if (kept[i].t >= last && (!next || kept[i].t <= next.t)) {
         line.t = kept[i].t;
         line.end = kept[i].end;
       }
@@ -142,6 +162,33 @@ export function linesFromText(raw, oldLines) {
     if (line.t != null) last = line.t;
   });
   return out.map(({ text, t, end }) => ({ text, t, end }));
+}
+
+/**
+ * How many lines an edit of the lyrics has left without the time they had. A line deleted or
+ * reworded is no loss. But when most of the times are gone it was a slip over the text, or other
+ * lyrics altogether, and every time that is gone counts.
+ */
+export function timesLost(before, after) {
+  const gone = before.filter((l) => l.t != null);
+  const never = before.filter((l) => l.t == null);
+  const half = gone.length / 2;
+  const sameText = (a, b) => a.text === b.text;
+  const sameTime = (a, b) => a.t === b.t;
+  // Takes the line each of these was off a list, and returns the ones that were none of it.
+  const settle = (list, lines, is) =>
+    lines.filter((line) => {
+      const at = list.findIndex((was) => is(was, line));
+      if (at >= 0) list.splice(at, 1);
+      return at < 0;
+    });
+  let timed = after.filter((l) => l.t != null);
+  timed = settle(gone, timed, (a, b) => sameText(a, b) && sameTime(a, b));
+  timed = settle(gone, timed, sameTime); // reworded, its time kept
+  settle(gone, timed, sameText); // given another time by a tag
+  if (gone.length > half) return gone.length;
+  const untimed = settle(never, after.filter((l) => l.t == null), sameText);
+  return untimed.length - settle(gone, untimed, sameText).length;
 }
 
 /** A short fingerprint of a line list, text and times, to notice when the published lyrics change. */
@@ -194,7 +241,7 @@ export class Studio {
     this.lines = [];
     this.cursor = 0;
     this.inspect = -1; // a row kept open for listening and nudging while the cursor is elsewhere
-    this.history = []; // undo stack of { lines, cursor, rewind }
+    this.history = []; // undo stack of { lines, cursor, rewind, retext }
     this.step = 'write';
     this.rows = [];
     this.playingRow = -1;
@@ -302,6 +349,14 @@ export class Studio {
     // The wheel, a finger, the scroll bar, the keys.
     for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend', 'pointerdown', 'keydown']) {
       this.list.addEventListener(type, () => (this.browsingUntil = performance.now() + BROWSING), { passive: true });
+    }
+    // A phone that is turned gives the list another height, and the next row would be out of it.
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (performance.now() < this.browsingUntil) return;
+        this.followed = -1;
+        this.keepInView();
+      }).observe(this.list);
     }
 
     $('#shiftEarlier', this.root).addEventListener('click', () => this.shiftAll(-NUDGE));
@@ -445,7 +500,7 @@ export class Studio {
         this.textarea.value = this.plainText();
         this.paintCount();
         if (!silent) toast('가사 칸이 비어 있어서 맞춰 둔 가사를 그대로 뒀어요. 지우려면 저장 단계에서 "이 곡의 초안 지우기"를 눌러 주세요.', 5000);
-      } else this.applyText();
+      } else this.applyText(step);
     }
     if (step !== 'write' && !this.lines.length) {
       if (!silent) toast('먼저 가사를 붙여 넣어 주세요.');
@@ -478,8 +533,12 @@ export class Studio {
     }
   }
 
-  /** Read the textarea into the line list, keeping times where the text is unchanged. */
-  applyText() {
+  /**
+   * Read the textarea into the line list, keeping times where the text is unchanged.
+   * @param {string} step the step this leads to
+   */
+  applyText(step) {
+    const before = { lines: this.lines, cursor: this.cursor, rewind: false, retext: true };
     const next = linesFromText(this.textarea.value, this.lines);
     const changed = JSON.stringify(next) !== JSON.stringify(this.lines);
     if (changed) this.lines = next;
@@ -493,9 +552,21 @@ export class Studio {
     if (changed) {
       this.cursor = this.firstUntimed();
       this.inspect = -1;
-      this.history = []; // its snapshots describe other lines
+      // The older snapshots describe other lines, so usually nothing is left to undo. But an edit
+      // that cost times, by a mistyped tag or a slip over the whole text, can be taken back, and that
+      // stays so while the visitor goes on. More edits right after it are one with it (pasting the
+      // lyrics once more does not bring the times back); later ones are steps of their own.
+      const last = this.history[this.history.length - 1];
+      const again = Boolean(last && last.retext);
+      const lost = timesLost((again ? last : before).lines, next);
+      if (!this.history.some((snap) => snap.retext)) this.history = lost ? [before] : [];
+      else if (!again) this.remember(before);
       this.persist();
       this.renderRows();
+      if (lost) {
+        const where = step === 'sync' ? '되돌리기를' : '싱크 단계에서 되돌리기를';
+        toast(`${lost}줄 싱크가 지워졌어요. ${where} 누르면 돌아와요.`, 5000);
+      }
     }
   }
 
@@ -636,7 +707,11 @@ export class Studio {
 
   /** Remember the lines as they are, so the edit that follows can be taken back. */
   snapshot(rewind = false) {
-    this.history.push({ lines: copyLines(this.lines), cursor: this.cursor, rewind });
+    this.remember({ lines: copyLines(this.lines), cursor: this.cursor, rewind });
+  }
+
+  remember(snap) {
+    this.history.push(snap);
     if (this.history.length > UNDO_MAX) this.history.shift();
   }
 
@@ -844,7 +919,7 @@ export class Studio {
     return true;
   }
 
-  /** Take back the last tap, nudge, break or whole-song shift of this visit. */
+  /** Take back the last tap, nudge, break or whole-song shift of this visit, or an edit of the text that cost times. */
   undo() {
     if (this.step !== 'sync' || !this.ready()) return;
     const snap = this.history.pop();
@@ -853,6 +928,12 @@ export class Studio {
       return;
     }
     this.restore(snap);
+    if (snap.retext) {
+      this.textarea.value = this.plainText();
+      this.paintCount();
+      this.renderRows();
+      toast('가사를 고치기 전으로 되돌렸어요.');
+    }
     if (snap.rewind) {
       // A tap was taken back: rewind so the line can be heard coming again.
       const prev = this.prevTimed(this.cursor);

@@ -1,8 +1,11 @@
 /*
  * small stage: theme presets.
- * A theme is a block of custom properties under [data-theme="id"]. The attribute sits on
- * <html> for the whole page and on each swatch in the theme picker, so a swatch is drawn
- * with its own theme's values. js/themes.js lists the themes and loads their fonts.
+ * A theme is everything from its title line to the next one: a block of custom properties under
+ * [data-theme="id"], and after it the rules that give the theme its own marks (how a sung letter
+ * looks, the ticket, the stamp). To make a new theme from an old one, copy all of it.
+ *
+ * The attribute sits on <html> for the whole page and on each swatch in the theme picker, so a
+ * swatch is drawn with its own theme's values. js/themes.js lists the themes and loads their fonts.
  */
 
 :root {
@@ -180,22 +183,32 @@
    The band sits under the lower half of the glyphs and follows the text onto a second row;
    weight, size and wrapping never change. When the line ends the band sinks away. */
 [data-theme='butter'] .line .ch {
-  background: linear-gradient(var(--butter), var(--butter)) no-repeat 0 300% / 0% 52%;
+  --from: 0.05em;
+  padding-right: 0.08em;
+  margin-right: -0.08em;
+  background: linear-gradient(var(--butter), var(--butter)) no-repeat var(--from) 300% / 0% 52%;
   transition: color 0.24s linear, background-position 0.3s ease-in, background-size 0s linear 0.3s;
 }
 [data-theme='butter'] .line.is-active .ch {
-  background-position: 0 87.5%;
+  background-position: var(--from) 87.5%;
   transition: color 0.24s linear, background-position 0s, background-size 0s;
 }
 [data-theme='butter'] .line.is-active .ch.is-sung {
-  background-size: 100% 52%;
+  background-size: calc(100% - var(--from)) 52%;
   transition: color 0.24s linear, background-position 0s, background-size 0.24s linear;
 }
-/* Carry the stroke across the space before each word: padding and margin cancel out, and it
-   reaches leftwards only, so no glyph moves and the panel never gets wider. */
-[data-theme='butter'] .line .w:not(:first-child) > .ch:first-child {
-  padding-left: 0.25em;
-  margin-left: -0.25em;
+/* A letter reaches a little into the box of the next one (the tracking is tight), and that box is
+   painted after it: a stroke from edge to edge took the bar off every ㅏ. So each stroke begins
+   just past the letter before, and runs on under the next one. Together the end of a word and the
+   start of the next carry it across the space. Padding and margin cancel out: no glyph moves. */
+[data-theme='butter'] .line .ch:first-child {
+  --from: 0em;
+  padding-left: 0.1em;
+  margin-left: -0.1em;
+}
+[data-theme='butter'] .line .ch:last-child {
+  padding-right: 0.16em;
+  margin-right: -0.16em;
 }
 /* An instrumental break: the same band waits under the three dots and counts in with them. */
 [data-theme='butter'] .line--wait.is-active {
@@ -225,6 +238,10 @@
   text-underline-offset: -0.36em;
   text-decoration-skip-ink: none;
 }
+@media (forced-colors: active) {
+  /* The stroke would take the colour of the text and cover half of it. */
+  [data-theme='butter'] .ticket__title { text-decoration-line: none; }
+}
 [data-theme='butter'] .ticket__stamp {
   border-color: transparent;
   border-radius: 3px 7px 4px 8px;
@@ -242,6 +259,7 @@
   background: var(--butter);
   color: var(--text);
 }
+[data-theme='butter'] .ending__actions { --focus: var(--butter); }
 [data-theme='butter'] .iconbtn.is-set {
   background: var(--accent-soft);
 }
@@ -416,7 +434,7 @@
 /* The kicker rule. A short red rule sits over the line being sung, then grows with the sung
    part: every sung glyph draws it from its own right edge back past the start of its row, so
    the pieces lie on top of each other as one mark, and the line clips it at its left edge. */
-[data-theme='magazine'] .line.is-active { overflow-x: clip; }
+[data-theme='magazine'] .line.is-active:not(.line--wait) { overflow-x: clip; }
 [data-theme='magazine'] .line.is-active .ch { position: relative; }
 [data-theme='magazine'] .line.is-active .w:first-child > .ch:first-child::after,
 [data-theme='magazine'] .line.is-active .ch.is-sung::before {
@@ -453,7 +471,9 @@
   background: linear-gradient(to right, transparent 5px, var(--seek) 5px 9px, transparent 9px);
 }
 
-/* The ending is the one black page: a colophon card with a solid rule and a solid red flash. */
+/* The ending is the one black page: a colophon card with a solid rule and a solid red flash. The
+   ground around it is white, written out for older browsers: they have no variables in ::backdrop. */
+[data-theme='magazine'] .ending::backdrop { background: var(--scrim-strong, #ffffff); }
 [data-theme='magazine'] .ticket__tear {
   border-top: 1px solid transparent;
   background: linear-gradient(var(--ticket-line), var(--ticket-line)) center / calc(100% - 16px) 100% no-repeat border-box;
@@ -636,7 +656,8 @@
   border-color: var(--text);
   box-shadow: none;
 }
-[data-theme='ribbon'] .btn:not(.btn--primary, .btn--quiet) { background: transparent; }
+[data-theme='ribbon'] .btn:not(.btn--primary, .btn--quiet, [aria-pressed='true']) { background: transparent; }
+[data-theme='ribbon'] .iconbtn.is-set { background: var(--accent-soft); }
 [data-theme='ribbon'].needs-tap .playercard {
   outline-color: var(--accent);
   box-shadow: 0 0 0 4px var(--text);
@@ -671,6 +692,8 @@
   mask: var(--cut);
   mask-composite: add;
 }
+/* The colour is written out for older browsers: they have no variables in ::backdrop. */
+[data-theme='ribbon'] .ending::backdrop { background: var(--scrim-strong, #fcf1f3); }
 [data-theme='ribbon'] .ticket__tear { border-top-style: dotted; }
 [data-theme='ribbon'] .ticket__stamp {
   border-width: 1px;

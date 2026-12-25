@@ -436,6 +436,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
       const t = Math.max(0, Number(seconds) || 0);
       if (ad || (isStarting() && code === PS.UNSTARTED)) {
         seek(t); // loading again would throw the ad or the pending start away
+        if (ad && !wantPlay) play(); // an ad that was paused has to go on before the song can come
         return;
       }
       if (waiting()) {
@@ -499,6 +500,6 @@ export function describeError(codeNumber) {
     case 5:
       return '이 브라우저에서 영상을 재생하지 못했어요.';
     default:
-      return '영상을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.';
+      return '영상을 불러오지 못했어요. 잠시 뒤에 새로고침해 주세요.';
   }
 }

@@ -13,12 +13,13 @@
   <meta property="og:title" content="작은 무대 · 우리끼리 노래방">
   <meta property="og:description" content="오늘은 내가 주인공. 곡을 고르고 가사를 따라 불러 보세요.">
   <meta property="og:url" content="https://kimyoonchul.github.io/small-stage/">
-  <meta property="og:image" content="https://kimyoonchul.github.io/small-stage/assets/og.png">
+  <!-- KakaoTalk remembers a preview picture by its address: with a new picture, count ?v= up in both lines. -->
+  <meta property="og:image" content="https://kimyoonchul.github.io/small-stage/assets/og.png?v=2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:locale" content="ko_KR">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://kimyoonchul.github.io/small-stage/assets/og.png">
+  <meta name="twitter:image" content="https://kimyoonchul.github.io/small-stage/assets/og.png?v=2">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://www.youtube.com">
@@ -239,8 +240,8 @@
           </div>
           <div class="studio__shift">
             <span>전체 싱크</span>
-            <button class="btn btn--small btn--ghost" id="shiftEarlier" type="button" aria-label="모든 줄을 0.1초 앞당기기">−0.1초</button>
-            <button class="btn btn--small btn--ghost" id="shiftLater" type="button" aria-label="모든 줄을 0.1초 늦추기">+0.1초</button>
+            <button class="btn btn--small btn--ghost" id="shiftEarlier" type="button" aria-label="모든 줄을 0.1초 앞당기기">0.1초 앞당기기</button>
+            <button class="btn btn--small btn--ghost" id="shiftLater" type="button" aria-label="모든 줄을 0.1초 늦추기">0.1초 늦추기</button>
           </div>
           <div class="studio__note">
             <p><strong>모두에게 보이게 하려면</strong> 저장한 파일을 사이트 폴더의 <code id="savePath">lyrics/</code> 자리에 넣고 다시 배포하세요. 그 전까지 초안은 이 브라우저에서만 보여요. 사이트를 관리하지 않는다면 저장한 파일을 사이트 주인에게 보내 주세요.</p>
@@ -255,7 +256,7 @@
           <button class="btn btn--small btn--ghost" type="button" data-shift="-0.1" aria-label="가사를 0.1초 늦게"><span class="tuner__word">가사 </span>늦게</button>
           <output class="tuner__value" id="shiftValue" aria-live="polite">0.0초</output>
           <button class="btn btn--small btn--ghost" type="button" data-shift="0.1" aria-label="가사를 0.1초 빠르게"><span class="tuner__word">가사 </span>빠르게</button>
-          <button class="btn btn--small btn--quiet" id="shiftReset" type="button" disabled>원래대로</button>
+          <button class="btn btn--small btn--quiet" id="shiftReset" type="button" aria-disabled="true">원래대로</button>
         </div>
         <div class="transport__seek">
           <span class="transport__time" id="timeNow">0:00</span>

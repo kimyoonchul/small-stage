@@ -13,6 +13,18 @@ const TIME_TAG = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
 const META_TAG = /^\[([A-Za-z#][A-Za-z0-9_#]*):([^\]]*)\]$/;
 const WORD_TAG = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
 
+/**
+ * Text copied from a web page or a chat brings characters that show nothing: zero-width ones,
+ * which trim() leaves in place, and letters that look like a space (the Hangul filler that keeps
+ * a row open in a messenger). A row of nothing else is an empty row, and a time tag behind one
+ * of them is still a time tag. The zero-width joiner stays: emoji are put together with it.
+ */
+export function readable(text) {
+  return String(text ?? '')
+    .replace(/[\u200B\u2060\uFEFF]/g, '')
+    .replace(/[\u2800\u3164\uFFA0]/g, ' ');
+}
+
 /** A silence at least this long (seconds) is shown as an interlude. */
 export const INTERLUDE_MIN = 6;
 
@@ -55,7 +67,7 @@ export function parseLrc(source) {
   const meta = {};
   const rows = [];
   const ends = [];
-  const text = String(source ?? '').replace(/^\uFEFF/, '');
+  const text = readable(source);
 
   for (const raw of text.split(/\r\n|\r|\n/)) {
     let line = raw.trim();
@@ -422,8 +434,7 @@ export function sungCount(item, units) {
  * @returns {string[]}
  */
 export function splitPlainLyrics(text) {
-  return String(text ?? '')
-    .replace(/^\uFEFF/, '')
+  return readable(text)
     .split(/\r\n|\r|\n/)
     .map((row) => {
       let s = row.trim();

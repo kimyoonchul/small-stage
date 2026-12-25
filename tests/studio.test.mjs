@@ -520,6 +520,232 @@ test('studio-2: a reworded stretch keeps its times only when it has as many line
   assert.deepEqual(reconcile(old, []), []);
 });
 
+test('studio-2: a line corrected next to one that reads the same keeps its own time', () => {
+  // The hook is sung four times; one of them had a typo and is now like its neighbours.
+  const hooks = timedLines(['a', 'hook', 'hok', 'hook', 'hook', 'b']);
+  assert.deepEqual(
+    reconcile(hooks, ['a', 'hook', 'hook', 'hook', 'hook', 'b']).map((l) => l.t),
+    [10, 15, 20, 25, 30, 35],
+  );
+  // Two corrections in one visit, one of them there.
+  const both = timedLines(['a', 'hook', 'hok', 'hook', 'b', 'cc', 'd']);
+  assert.deepEqual(
+    reconcile(both, ['a', 'hook', 'hook', 'hook', 'b', 'c', 'd']).map((l) => l.t),
+    [10, 15, 20, 25, 30, 35, 40],
+  );
+  // A line that now reads like the one under it or over it.
+  const old = timedLines(['a', 'b', 'c', 'd']);
+  assert.deepEqual(reconcile(old, ['a', 'c', 'c', 'd']).map((l) => l.t), [10, 15, 20, 25]);
+  assert.deepEqual(reconcile(old, ['a', 'a', 'c', 'd']).map((l) => l.t), [10, 15, 20, 25]);
+});
+
+test('studio-2: a line written once more leaves the time with the one that was there', () => {
+  const t = (old, texts) => reconcile(old, texts).map((l) => l.t);
+  // Two lines copied under themselves in one visit.
+  assert.deepEqual(t(timedLines(['a', 'b', 'c', 'd', 'e']), ['a', 'a', 'b', 'c', 'd', 'd', 'e']), [10, null, 15, 20, 25, null, 30]);
+  // A typo corrected further up, and the refrain written once more under itself.
+  assert.deepEqual(
+    t(timedLines(['aa', 'b', 'hook 1', 'hook 2', 'c']), ['a', 'b', 'hook 1', 'hook 2', 'hook 1', 'hook 2', 'c']),
+    [10, 15, 20, 25, null, null, 30],
+  );
+  assert.deepEqual(t(timedLines(['a', 'b']), ['a', 'b', 'b']), [10, 15, null]);
+  // Three lines taken out and one further down written once more: fewer lines than before.
+  assert.deepEqual(t(timedLines(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']), ['a', 'e', 'f', 'g', 'g', 'h']), [10, 30, 35, 40, null, 45]);
+  // Taken out again, the time stays with the line that is left.
+  assert.deepEqual(t(timedLines(['a', 'b', 'c', 'd']), ['a', 'd']), [10, 25]);
+});
+
+test('studio-2: two voices on one time survive a look at step 1', () => {
+  const env = fresh({ texts: [], timed: 0 });
+  typeText(env.dom, '[00:10.00]one\n[00:14.00]two\n[00:14.00]second voice\n[00:18.00]three');
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 14, 14, 18]);
+  env.studio.setStep('write');
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 14, 14, 18]);
+  // The second voice may also be typed under its line later, with that line's time.
+  env.studio.setStep('write');
+  typeText(env.dom, 'one\n[00:10.00]second voice\ntwo\nsecond voice\nthree');
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 10, 14, 14, 18]);
+});
+
+test('studio-2: rows that look empty are no lines, and invisible characters change no line', () => {
+  const env = fresh({ texts: ['made-up a', 'made-up b'] });
+  env.studio.setStep('write');
+  typeText(env.dom, '\u200Bmade-up a\n\u3164\nmade-\u200Bup b\n\u200B');
+  assert.equal(env.dom.byId('studioCount').textContent, '2줄');
+  env.studio.setStep('sync');
+  assert.deepEqual(pairs(env.studio.lines), [
+    ['made-up a', 10],
+    ['made-up b', 15],
+  ]);
+});
+
+test('a stored draft with rows nobody can see reads the same in the studio and on the stage', () => {
+  const env = fresh({ texts: [] });
+  saveDraft(env.song.id, [
+    { text: 'made-up a', t: 10 },
+    { text: '\u200B', t: 15 },
+    { text: 'made-\u200Bup b', t: 20 },
+    { text: '\u3164', t: 25 },
+  ]);
+  const again = reopen(env);
+  assert.deepEqual(pairs(again.studio.lines), [
+    ['made-up a', 10],
+    ['made-up b', 20],
+  ]);
+  assert.deepEqual(pairs(loadDraft(env.song.id).lines), pairs(again.studio.lines));
+});
+
+test('timesLost counts the lines that are still there without their time', () => {
+  const { timesLost } = studioModule;
+  const old = timedLines(['a', 'hook', 'b', 'hook']);
+  const now = (...rows) => rows.map(([text, t = null]) => ({ text, t, end: null }));
+  assert.equal(timesLost(old, old), 0);
+  assert.equal(timesLost(old, now(['a', 10], ['hook', 15], ['hook', 25])), 0, 'a line taken out is no loss');
+  assert.equal(timesLost(old, now(['a', 10], ['hook', 15], ['c'], ['hook', 25])), 0, 'nor is one that is another line now');
+  assert.equal(timesLost(old, now(['a', 10], ['hook', 15], ['hook'], ['b', 20], ['hook', 25])), 0, 'nor one added');
+  assert.equal(timesLost(old, now(['a'], ['hook'], ['b', 20], ['hook', 25])), 2);
+  assert.equal(timesLost(old, now(['x'], ['y'])), 4, 'other lyrics altogether: every time is gone');
+  assert.equal(timesLost(old, now(['a', 10], ['x'])), 3, 'a slip that spared one line');
+  assert.equal(timesLost(old, now(['a', 10])), 3, 'everything below the first line taken out');
+  assert.equal(timesLost(old, now(['x', 1], ['y', 2])), 4, 'the .lrc of another song pasted over it');
+  assert.equal(timesLost(old, now(['a', 1], ['hook', 2], ['b', 3], ['hook', 4])), 0, 'a finished .lrc of this one');
+  assert.equal(timesLost(old, now(['A', 10], ['Hook', 15], ['B', 20], ['hook', 25], ['c'])), 0, 'corrected all over, every time kept');
+  assert.equal(timesLost(now(['a'], ['b']), now(['c'])), 0, 'nothing was timed yet');
+  // A line sung twice, and two voices on one time: each is counted for itself.
+  const twice = now(['hook', 10], ['b', 10], ['hook'], ['hook', 30]);
+  assert.equal(timesLost(twice, now(['x', 10], ['y', 10], ['hook'], ['hook', 30])), 0);
+  assert.equal(timesLost(twice, now(['hook'], ['b', 10], ['hook'], ['hook', 30])), 1);
+  assert.equal(timesLost(twice, now(['b', 10], ['hook'], ['hook', 30])), 0, 'taken out; the one without a time never had one');
+});
+
+test('an edit in step 1 that costs times says so, and undo takes it back', () => {
+  const env = fresh({ texts: rowsOfText(5) });
+  const before = JSON.stringify(env.studio.lines);
+  const slip = () => {
+    env.studio.setStep('write');
+    // A tag typed too late in the song: the lines after it no longer fit.
+    typeText(env.dom, rowsOfText(5).map((row, i) => (i === 1 ? `[03:00.00]${row}` : row)).join('\n'));
+  };
+  slip();
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 180, null, null, null]);
+  assert.match(lastToast(env.dom), /^3줄 싱크가 지워졌어요\. 되돌리기를/);
+  env.studio.undo();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+  assert.equal(env.dom.byId('studioText').value, rowsOfText(5).join('\n'), 'step 1 shows the old text again');
+  assert.equal(JSON.stringify(loadDraft(env.song.id).lines), before);
+  assert.equal(env.studio.rows.length, 5);
+  assert.match(lastToast(env.dom), /고치기 전으로/);
+  assert.equal(env.player.seeks.length, 0, 'the song is left where it is');
+
+  // On the way to step 3 the button is not in sight, so the message says where it is.
+  slip();
+  env.studio.setStep('save');
+  assert.match(lastToast(env.dom), /3줄 싱크가 지워졌어요\. 싱크 단계에서 되돌리기를/);
+  env.studio.setStep('sync');
+  env.studio.undo();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+
+  // Other lyrics pasted over a timed song.
+  env.studio.setStep('write');
+  typeText(env.dom, 'made-up x\nmade-up y');
+  env.studio.setStep('sync');
+  assert.match(lastToast(env.dom), /^5줄/);
+  assert.equal(env.studio.rows.length, 2);
+  env.studio.undo();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+  assert.equal(env.studio.rows.length, 5);
+  assert.equal(env.dom.byId('studioCount').textContent, '5줄');
+
+  // Most of it typed over, one row spared.
+  env.studio.setStep('write');
+  typeText(env.dom, `${rowsOfText(1)[0]}\nx`);
+  env.studio.setStep('sync');
+  assert.match(lastToast(env.dom), /^4줄 싱크가 지워졌어요/);
+  env.studio.undo();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+
+  // An edit that costs nothing says nothing, and there is nothing to take back.
+  const said = env.dom.toastNode.said.length;
+  env.studio.setStep('write');
+  typeText(env.dom, `${rowsOfText(5).join('\n')}\nmade-up row 5`);
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 15, 20, 25, 30, null]);
+  assert.equal(env.dom.toastNode.said.length, said);
+  assert.equal(env.studio.history.length, 0);
+});
+
+test('a slip in step 1, and the lyrics pasted once more to mend it: undo still brings the times back', () => {
+  const env = fresh({ texts: rowsOfText(5) });
+  const before = JSON.stringify(env.studio.lines);
+  const edit = (text, step = 'sync') => {
+    env.studio.setStep('write');
+    typeText(env.dom, text);
+    env.studio.setStep(step);
+  };
+  edit('x'); // everything selected, one letter typed over it
+  edit(rowsOfText(5).join('\n'));
+  assert.deepEqual(times(env.studio), [null, null, null, null, null], 'the times went with the first edit');
+  assert.match(lastToast(env.dom), /^5줄 싱크가 지워졌어요/);
+  env.studio.undo();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+
+  // An edit after it that costs nothing more does not take the way back away either.
+  edit(rowsOfText(5).map((row, i) => (i === 1 ? `[03:00.00]${row}` : row)).join('\n'));
+  edit(rowsOfText(2).join('\n'));
+  assert.deepEqual(times(env.studio), [10, 180]);
+  env.studio.undo();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+
+  // Work done since then is taken back first, one step at a time, and the text goes with it.
+  const tapAt = (t) => {
+    env.player.t = t;
+    env.clock.advance(5000);
+    env.studio.tap();
+  };
+  edit('other one\nother two');
+  tapAt(12);
+  edit('other one!\nother two');
+  tapAt(16);
+  assert.deepEqual(pairs(env.studio.lines), [['other one!', 12], ['other two', 16]]);
+  const back = () => {
+    env.studio.undo();
+    assert.equal(env.dom.byId('studioText').value, env.studio.lines.map((l) => l.text).join('\n'));
+    assert.equal(env.studio.rows.length, env.studio.lines.length);
+    return pairs(env.studio.lines);
+  };
+  assert.deepEqual(back(), [['other one!', 12], ['other two', null]]);
+  assert.deepEqual(back(), [['other one', 12], ['other two', null]]);
+  assert.deepEqual(back(), [['other one', null], ['other two', null]]);
+  back();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+
+  // The box emptied on the way (step 2 turns that down): still one press, and never a list without lines.
+  edit('x');
+  edit('');
+  assert.equal(env.studio.step, 'write');
+  edit(rowsOfText(5).join('\n'));
+  back();
+  assert.equal(JSON.stringify(env.studio.lines), before);
+  assert.equal(JSON.stringify(loadDraft(env.song.id).lines), before);
+});
+
+test('one press too many, when an edit has been taken back, does not cost a line its time', () => {
+  const env = fresh({ texts: rowsOfText(4), timed: 3 });
+  env.studio.setStep('write');
+  typeText(env.dom, 'x');
+  env.studio.setStep('sync');
+  env.studio.undo();
+  assert.deepEqual(times(env.studio), [10, 15, 20, null]);
+  env.studio.undo();
+  assert.deepEqual(times(env.studio), [10, 15, 20, null]);
+  assert.match(lastToast(env.dom), /되돌릴 작업이 없어요/);
+  assert.equal(env.player.seeks.length, 0);
+});
+
 test('studio-2: through the editor, a line inserted in step 1 leaves the next tap usable', () => {
   const env = fresh({ texts: ['v1', 'v2', 'v3', 'v4', 'hook', 'v5', 'v6'] });
   env.studio.setStep('write');
@@ -1520,6 +1746,33 @@ test('a line timed again keeps the break marked after it, as long as it still fi
   env.player.t = 13.9; // all but on top of the break
   env.studio.tap();
   assert.deepEqual([env.studio.lines[0].t, env.studio.lines[0].end], [13.9, null]);
+});
+
+test('a list that changes its height, as on a phone that is turned, shows the next row again', () => {
+  const watched = [];
+  globalThis.ResizeObserver = class {
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(node) {
+      watched.push({ node, resized: this.callback });
+    }
+  };
+  try {
+    const env = fresh({ texts: rowsOfText(6), timed: 3 });
+    const [{ node, resized }] = watched;
+    assert.equal(node, env.studio.list);
+    const shown = [];
+    env.studio.followRow = (index) => shown.push(index);
+    env.clock.advance(60_000);
+    resized();
+    assert.deepEqual(shown, [3]);
+    node.fire('touchmove'); // looking around in the list: left alone
+    resized();
+    assert.deepEqual(shown, [3]);
+  } finally {
+    delete globalThis.ResizeObserver;
+  }
 });
 
 test('the row being checked stays in view, tools and all, while its part of the song plays', () => {
