@@ -14,7 +14,8 @@ node tools/add-song.mjs "https://www.youtube.com/watch?v=영상ID"
 | 옵션 | 뜻 |
 | --- | --- |
 | `--mr "<주소>"` | 같은 곡의 반주(MR) 영상. 무대에서 MR/원곡을 바꿔 가며 부를 수 있어요 |
-| `--id my-song` | 링크와 가사 파일 이름에 쓸 영문 id (없으면 제목이나 영상 id로 정해요) |
+| `--vocal` | 제목이 반주처럼 보여도(예: 끝이 MR, Inst.) 보컬이 들어간 원곡 영상일 때. 제목을 그대로 두고 원곡으로 넣어요 |
+| `--id my-song` | 링크와 가사 파일 이름에 쓸 영문 id (없으면 영문 제목이나 영상 id로 정해요. 영문, 숫자, -, _ 만 쓸 수 있어요) |
 | `--title`, `--artist` | 제목·가수 표기를 직접 정할 때 |
 | `--lrclib 12345` | [LRCLIB](https://lrclib.net)에 있는 싱크 가사 기록 번호 |
 | `--dry-run` | 파일을 바꾸지 않고 결과만 보기 |
@@ -35,7 +36,7 @@ node tools/add-song.mjs "https://www.youtube.com/watch?v=영상ID"
 
 - `tracks`에는 `mr`과 `vocal` 중 하나만 있어도 됩니다.
 - `shape`은 앨범 표지만 나오는 1:1 영상(YouTube의 "Topic" 채널 영상)이면 `"square"`, 보통의 16:9 영상이면 빼 두세요.
-- `"offset": 0.3`처럼 적으면 그 곡의 가사가 전체적으로 0.3초 빨리 나옵니다(음수면 늦게).
+- `"offset": 0.3`처럼 적으면 그 곡의 가사가 전체적으로 0.3초 빨리 나옵니다(음수면 늦게). 무대의 "가사 싱크" 조절(재생 버튼 줄의 시계 모양 버튼)에서 찾은 값을 여기에 옮겨 적었다면, 그 기기에서는 "가사 싱크" 옆의 "원래대로"를 한 번 눌러 주세요. 값이 두 번 더해지지 않게요. (다른 방문자의 기기에 남아 있던 값은 `offset`이 바뀌면 저절로 지워집니다.)
 
 ## 가사 넣기
 
@@ -57,7 +58,7 @@ node tools/add-song.mjs "https://www.youtube.com/watch?v=영상ID"
 ## 테마
 
 `data/songs.json`의 `site.theme`이 기본 테마입니다. 방문자는 오른쪽 위 팔레트 버튼으로 바꿀 수 있고,
-링크 끝에 `?theme=spotlight`처럼 붙이면 그 테마로 열립니다.
+링크에 `?theme=spotlight`처럼 붙이면 그 테마로 열립니다. `#` 앞(`/?theme=spotlight#/s/<곡 id>`)에도, 곡 주소 뒤(`/#/s/<곡 id>?theme=spotlight`)에도 붙일 수 있고, 둘 다 있으면 `#` 앞의 것을 따릅니다.
 
 | id | 이름 | 분위기 |
 | --- | --- | --- |
@@ -82,7 +83,7 @@ node tools/serve.mjs
 node --test "tests/*.test.mjs"
 ```
 
-가사 계산(`lrc`), 곡 추가 도구(`add-song`), YouTube 플레이어 감싸개(`player`: 광고 대기, 재생 막힘 감지, 다시 부르기)를 확인합니다. 브라우저 없이 돌아요.
+가사 계산(`lrc`), 곡 추가 도구(`add-song`), YouTube 플레이어 감싸개(`player`: 광고 대기, 재생 막힘 감지, 다시 부르기), 가사 싱크 조절 값 저장 규칙(`tuner`), 완창 도장 계산(`played`), 테마 주소 규칙(`themes`) 등을 확인합니다. 브라우저 없이 돌아요.
 
 ## 폴더
 

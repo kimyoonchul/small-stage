@@ -46,12 +46,17 @@ export function toast(message, ms = 2800) {
   toastTimer = setTimeout(() => node.classList.remove('is-on'), ms);
 }
 
+/** On a dialog that had to be opened without showModal(): no top layer and no ::backdrop there. */
+const FALLBACK_CLASS = 'is-fallback';
+
 export function openDialog(dialog) {
   if (!dialog) return;
   if (typeof dialog.showModal === 'function') {
     if (!dialog.open) dialog.showModal();
   } else {
+    // Old browsers without <dialog>: the class lets the CSS give the box its own veil.
     dialog.setAttribute('open', '');
+    dialog.classList.add(FALLBACK_CLASS);
   }
 }
 
@@ -61,6 +66,7 @@ export function closeDialog(dialog) {
     if (dialog.open) dialog.close();
   } else {
     dialog.removeAttribute('open');
+    dialog.classList.remove(FALLBACK_CLASS);
   }
 }
 
@@ -78,8 +84,16 @@ export const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
 export const prefersReducedMotion = () =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** True when a key press belongs to a control the user is typing in or operating. */
+/**
+ * Controls that take typed keys for themselves. A slider, a checkbox or a radio button is not
+ * one of them: after the seek bar has been dragged it keeps the focus, and Space must still
+ * play, pause or tap.
+ */
+const TYPING =
+  'input:not([type=range]):not([type=button]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable=""], [contenteditable="true"]';
+
+/** True when a key press belongs to a control the user is typing in. */
 export function isTypingTarget(target) {
   if (!target || !target.closest) return false;
-  return Boolean(target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+  return Boolean(target.closest(TYPING));
 }

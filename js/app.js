@@ -15,7 +15,10 @@ import { createPlayer, describeError, PS } from './player.js';
 import { formatClock } from './lrc.js';
 import { Stage } from './stage.js';
 import { Studio } from './studio.js';
-import { initThemes } from './themes.js';
+import { initThemes, useSiteTheme } from './themes.js';
+import { readShift, packShift, tidyShift } from './tuner.js';
+import { createPlayedClock, sangItThrough } from './played.js';
+import { createAwake } from './awake.js';
 import { $, $$, el, icon, setIcon, toast, openDialog, closeDialog, wireDialog, clamp, isTypingTarget } from './ui.js';
 
 const els = {
@@ -40,6 +43,7 @@ const els = {
   studioPanel: $('#studioPanel'),
   lyrics: $('#lyrics'),
   lyricsList: $('#lyricsList'),
+  lyricsLoading: $('#lyricsLoading'),
   introTitle: $('#introTitle'),
   introArtist: $('#introArtist'),
   introCredits: $('#introCredits'),
@@ -48,6 +52,8 @@ const els = {
   stageNoticeText: $('#stageNoticeText'),
   stageNoticeLink: $('#stageNoticeLink'),
   stageEmpty: $('#stageEmpty'),
+  stageFailed: $('#stageFailed'),
+  lyricsRetry: $('#lyricsRetry'),
   emptySample: $('#emptySample'),
   emptyStudio: $('#emptyStudio'),
   seekbar: $('#seekbar'),
@@ -69,8 +75,8 @@ const els = {
   moreYoutube: $('#moreYoutube'),
   moreCopy: $('#moreCopy'),
   moreExternal: $('#moreExternal'),
-  tapHintInApp: $('#tapHintInApp'),
   ending: $('#ending'),
+  ticket: $('#ticket'),
   ticketNo: $('#ticketNo'),
   ticketCover: $('#ticketCover'),
   ticketTitle: $('#ticketTitle'),
@@ -92,19 +98,33 @@ const state = {
   playerLoading: false,
   wantVideo: null,
   userShift: 0,
-  preview: false,
+  wantDraft: false, // the link asked for this browser's draft (?draft=1)
+  preview: false, // ...and the draft is what the stage shows: a preview of studio work
   sample: false,
+  lyricsFor: null, // { id, has }: whether a song has lyrics of its own; has is null when that could not be found out
+  lyricsBusy: false, // a lyric request for the stage is under way
   keepPlaying: false,
   scrubbing: false,
-  played: 0,
-  lastFrame: 0,
   shownSecond: -1,
   shownTotal: -1,
+  shownActive: null, // the face the play button shows now
+  routed: false, // the first screen of this page load has been shown
   nav: 0,
 };
 
 const root = document.documentElement;
 const playIcon = $('svg', els.btnPlay);
+
+/**
+ * Links opened inside a messenger run in that app's own browser, where video playback is
+ * less dependable than in Safari or Chrome. KakaoTalk can hand a page over to the default browser.
+ */
+const UA = navigator.userAgent || '';
+const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|FB_IAB|Line\/|NAVER\(inapp|DaumApps|everytimeApp/i.test(UA);
+const IN_KAKAOTALK = /KAKAOTALK/i.test(UA);
+
+/** How much of the song the player's clock has covered, for the stamp on the ticket. */
+const played = createPlayedClock();
 
 const stage = new Stage({
   scroller: els.lyrics,
@@ -117,6 +137,7 @@ const stage = new Stage({
 const studio = new Studio({
   root: els.studioPanel,
   getPlayer: () => state.player,
+  inApp: IN_APP,
   onPreview: (song, from) => {
     // Start inside the click, where a phone still accepts it, a moment before the first line.
     // The change of screen that follows must then leave the song running.
@@ -128,6 +149,7 @@ const studio = new Studio({
 
 /* ---------- routing ---------- */
 
+/** Only "draft" and "sample" are read from the part after "?"; a ?theme= there is for js/themes.js. */
 function parseRoute() {
   const raw = location.hash.replace(/^#\/?/, '');
   const cut = raw.indexOf('?');
@@ -146,21 +168,25 @@ function parseRoute() {
 }
 
 function route() {
+  if (!state.site) return; // the song list is still on its way; boot() routes once it is here
   const target = parseRoute();
   const token = ++state.nav;
+  endLyricsLoad(); // a request for the screen being left paints nothing any more
+  if (state.view === 'studio') studio.leave(); // text typed a moment ago is saved before the screen changes
   closeDialog(els.ending);
   closeDialog(els.sheetMore);
   if (target.view === 'home') {
     showHome();
-    return;
+  } else {
+    const song = state.songs.find((s) => s.id === target.songId);
+    if (!song) {
+      toast('목록에 없는 곡이에요.');
+      location.replace('#/');
+      return;
+    }
+    showPlay(target.view, song, target.params, token);
   }
-  const song = state.songs.find((s) => s.id === target.songId);
-  if (!song) {
-    toast('목록에 없는 곡이에요.');
-    location.replace('#/');
-    return;
-  }
-  showPlay(target.view, song, target.params, token);
+  state.routed = true;
 }
 
 function showHome() {
@@ -176,13 +202,16 @@ function showHome() {
   state.song = null;
   setTuner(false);
   setAwake(false);
+  setTapHint(false);
+  setAdNote(false);
   root.classList.remove('is-playing', 'has-cover', 'needs-tap', 'is-ad');
+  refreshLyricNotes(); // a draft may have been made or cleared since the list was last on screen
   document.title = state.site ? `${state.site.name} · ${state.site.wordmark}` : document.title;
   window.scrollTo(0, 0);
 }
 
 async function showPlay(view, song, params, token) {
-  const cameFromHome = state.view === 'home';
+  const cameFrom = state.view;
   const songChanged = !state.song || state.song.id !== song.id;
 
   state.view = view;
@@ -197,13 +226,25 @@ async function showPlay(view, song, params, token) {
   if (songChanged) {
     state.song = song;
     state.track = pickTrack(song);
-    state.userShift = Number(store.get(`shift:${song.id}`, 0)) || 0;
-    state.played = 0;
+    state.userShift = savedShift(song);
+    state.preview = false;
     stage.clear();
+    showStagePanel('lyrics');
+    els.stageNotice.hidden = true;
     paintNowPlaying();
     paintShift();
     resetTransport(song);
     setBackdrop(song);
+    // Say where the visitor has landed: the link that brought them here is gone from the page.
+    // Not on the first screen of a visit, where taking the focus would only be a surprise.
+    if (state.routed) focusFirstShown([els.npTitle, els.introTitle, els.deck]);
+  }
+  if (songChanged || (view === 'stage' && cameFrom !== 'stage')) played.reset();
+  state.wantDraft = view === 'stage' && params.has('draft');
+  state.sample = view === 'stage' && params.has('sample');
+  if (state.preview && !state.wantDraft) {
+    state.preview = false; // the route has left the draft preview; the tuner is the visitor's again
+    paintShift();
   }
   paintMoreLinks(view, song);
   setTuner(false);
@@ -212,25 +253,25 @@ async function showPlay(view, song, params, token) {
   const video = song.tracks[state.track];
   const keepPlaying = state.keepPlaying && view === 'stage' && !songChanged;
   state.keepPlaying = false;
-  if (songChanged || cameFromHome) ensurePlayer(video, true);
+  if (songChanged || cameFrom === 'home') ensurePlayer(video, true);
   else if (state.player && !keepPlaying) state.player.pause();
   if (state.player && view !== 'studio') state.player.setRate(1);
   if (view === 'studio') studio.paintSpeed(Boolean(state.player && state.player.rate() < 1));
 
   if (view === 'stage') {
-    state.preview = params.has('draft');
-    state.sample = params.has('sample');
-    els.stageEmpty.hidden = true;
-    els.stageNotice.hidden = true;
-    const result = state.sample
-      ? { source: 'sample', lines: sampleLyrics(song.duration) }
-      : await loadLyrics(song, { preferDraft: state.preview });
-    if (token !== state.nav) return;
-    paintStageLyrics(song, result);
+    await loadStage(song, token);
   } else {
+    // Until the lyrics are here the studio must not show, time or save the song before this one.
+    if (!studio.song || studio.song.id !== song.id) studio.begin(song);
     const published = await loadPublishedLyrics(song);
     if (token !== state.nav) return;
+    // A load that failed goes in as it came: the studio has its own notice for it.
     studio.open(song, published);
+    const draft = loadDraft(song.id);
+    const mine = Boolean(draft && draft.lines.some((line) => line.t != null));
+    const theirs = Boolean(published && published.lines.length);
+    noteLyrics(song, theirs || mine ? true : published && published.failed ? null : false);
+    paintMoreLinks(view, song);
   }
 }
 
@@ -239,21 +280,52 @@ function pickTrack(song) {
   return saved && song.tracks[saved] ? saved : defaultTrack(song);
 }
 
+/** Moves the focus to the first of these that is on screen (a layout may hide some of them). */
+function focusFirstShown(nodes) {
+  for (const node of nodes) {
+    if (!node || !node.getClientRects().length) continue;
+    node.focus({ preventScroll: true });
+    if (document.activeElement === node) return;
+  }
+}
+
 /* ---------- home ---------- */
+
+/** One entry per song card: { song, chip, asked, published }. published stays null until the probe has answered. */
+const cards = [];
+
+/** "가사 준비 중", or "내 초안 있음" when this browser holds a draft. Only once it is known that nothing is published. */
+function paintLyricNote(card) {
+  const show = card.published === false;
+  card.chip.hidden = !show;
+  if (show) card.chip.textContent = loadDraft(card.song.id) ? '내 초안 있음' : '가사 준비 중';
+}
+
+/**
+ * Called whenever the list comes on screen. The probe is one request per song, so it is not
+ * sent for a visit that opens a song link and never looks at the list.
+ */
+function refreshLyricNotes() {
+  for (const card of cards) {
+    paintLyricNote(card);
+    if (card.asked) continue;
+    card.asked = true;
+    hasPublishedLyrics(card.song).then((published) => {
+      card.published = published;
+      paintLyricNote(card);
+    });
+  }
+}
 
 function renderHome() {
   els.songCount.textContent = `${state.songs.length}곡`;
+  cards.length = 0;
   const items = state.songs.map((song, i) => {
     const chips = el('span', { class: 'songcard__chips' });
     if (song.duration) chips.append(el('span', { class: 'chip', text: formatClock(song.duration) }));
     if (song.tracks.mr) chips.append(el('span', { class: 'chip chip--accent', text: 'MR' }));
-    const pending = el('span', { class: 'chip chip--quiet', hidden: true });
-    chips.append(pending);
-    hasPublishedLyrics(song).then((published) => {
-      if (published) return;
-      pending.textContent = loadDraft(song.id) ? '내 초안 있음' : '가사 준비 중';
-      pending.hidden = false;
-    });
+    const chip = el('span', { class: 'chip chip--quiet', hidden: true });
+    chips.append(chip);
 
     const cover = el('img', {
       src: coverUrl(primaryVideo(song)),
@@ -263,7 +335,7 @@ function renderHome() {
       width: '320',
       height: '180',
     });
-    return el(
+    const item = el(
       'li',
       {},
       el(
@@ -281,6 +353,8 @@ function renderHome() {
         el('span', { class: 'songcard__go', 'aria-hidden': 'true' }, icon('arrow')),
       ),
     );
+    cards.push({ song, chip, asked: false, published: null });
+    return item;
   });
   els.songList.replaceChildren(...items);
 }
@@ -324,15 +398,23 @@ function setTrack(kind) {
   store.set(`track:${song.id}`, kind);
   paintTrack();
   paintMoreLinks(state.view, song); // "YouTube에서 이 곡 보기" follows the version being played
+  // So does the link in an error that stays up (the player itself never loaded).
+  els.playerErrorLink.href = watchUrl(song);
   const player = state.player;
   if (!player) {
     state.wantVideo = song.tracks[kind];
     return;
   }
-  // Both versions share one timeline, so carry the position over.
-  const at = player.time();
-  if (player.isPlaying()) player.load(song.tracks[kind], at);
+  hidePlayerError(); // whatever went wrong was about the version being left
+  // Both versions share one timeline, so carry the position over. After the last note, or
+  // within its last second, there is nothing left to carry: the other version starts at the top.
+  const total = totalSeconds();
+  const now = player.time();
+  const at = player.state() === PS.ENDED || (total > 0 && now >= total - 1) ? 0 : now;
+  // A start that is under way (an ad, a slow load) counts as playing: cueing would cancel it.
+  if (player.isPlaying() || player.isStarting()) player.load(song.tracks[kind], at);
   else player.cue(song.tracks[kind], at);
+  paintPlayButton();
   toast(kind === 'mr' ? 'MR로 바꿨어요.' : '원곡으로 바꿨어요. 목소리를 따라 불러 보세요.');
 }
 
@@ -342,10 +424,86 @@ function setBackdrop(song) {
   root.classList.add('has-cover');
 }
 
+/* ---------- lyrics on the stage ---------- */
+
+/** A request quicker than this (ms) swaps straight to its result, with no loading line in between. */
+const LOADING_AFTER = 300;
+let loadingTimer = 0;
+
+/** The three faces of the stage panel: the lyric view, "no lyrics yet", and "could not load them". */
+function showStagePanel(which) {
+  els.lyrics.hidden = which !== 'lyrics';
+  els.stageEmpty.hidden = which !== 'empty';
+  els.stageFailed.hidden = which !== 'failed';
+}
+
+function beginLyricsLoad() {
+  clearTimeout(loadingTimer);
+  state.lyricsBusy = true;
+  els.lyricsRetry.disabled = true;
+  loadingTimer = setTimeout(() => {
+    // Slow enough to say so. What the panel showed until now belonged to the request before.
+    stage.clear();
+    els.stageNotice.hidden = true;
+    showStagePanel('lyrics');
+    els.lyricsLoading.hidden = false;
+  }, LOADING_AFTER);
+}
+
+function endLyricsLoad() {
+  clearTimeout(loadingTimer);
+  state.lyricsBusy = false;
+  els.lyricsLoading.hidden = true;
+  els.lyricsRetry.disabled = false;
+}
+
+/** true or false once a song's own lyrics have been looked for; null while that is not known. */
+function knownLyrics(song) {
+  return state.lyricsFor && state.lyricsFor.id === song.id ? state.lyricsFor.has : null;
+}
+
+function noteLyrics(song, has) {
+  state.lyricsFor = { id: song.id, has };
+}
+
+/** What a loadLyrics result says about the song: it has lyrics, it has none, or nobody could tell (null). */
+const lyricsIn = (result) => (result.lines.length > 0 ? true : result.failed ? null : false);
+
+/**
+ * Loads what the stage should show for the current route and paints it. Also what "다시 시도" runs.
+ * Whoever calls it passes the navigation token it started under: an answer that arrives after
+ * the visitor has moved on is dropped.
+ */
+async function loadStage(song, token) {
+  if (state.sample) {
+    endLyricsLoad();
+    paintStageLyrics(song, { source: 'sample', lines: sampleLyrics(song.duration) });
+    if (knownLyrics(song) !== null) return;
+    // The notice under the player depends on whether the song has lyrics of its own. Ask quietly.
+    const real = await loadLyrics(song);
+    if (token !== state.nav) return;
+    noteLyrics(song, lyricsIn(real));
+    paintStageNotice(song, 'sample');
+    paintMoreLinks(state.view, song);
+    return;
+  }
+  beginLyricsLoad();
+  const result = await loadLyrics(song, { preferDraft: state.wantDraft });
+  if (token !== state.nav) return;
+  endLyricsLoad();
+  noteLyrics(song, lyricsIn(result));
+  paintStageLyrics(song, result);
+  paintMoreLinks(state.view, song);
+}
+
 function paintStageLyrics(song, result) {
   const has = result.lines.length > 0;
-  els.lyrics.hidden = !has;
-  els.stageEmpty.hidden = has;
+  // A "?draft=1" link opened where there is no draft shows the published lyrics: an ordinary visit.
+  state.preview = state.wantDraft && result.source === 'draft';
+  paintShift();
+  if (state.preview) setTuner(false);
+
+  showStagePanel(has ? 'lyrics' : result.failed ? 'failed' : 'empty');
   els.emptySample.href = `#/s/${song.id}?sample=1`;
   els.emptyStudio.href = `#/studio/${song.id}`;
 
@@ -355,28 +513,29 @@ function paintStageLyrics(song, result) {
     return;
   }
   stage.setLyrics(result.lines, song.duration);
+  paintStageNotice(song, result.source);
+  els.outroNote.textContent = result.source === 'lrclib' ? '가사 싱크 제공 · LRCLIB' : '';
+}
 
-  const notices = {
-    draft: ['이 기기에만 저장된 초안이에요.', '스튜디오로', `#/studio/${song.id}`],
-    sample: ['자리만 채워 둔 예시 문장이에요.', '진짜 가사 넣기', `#/studio/${song.id}`],
-  };
-  const notice = notices[result.source];
+/** The line above the lyrics that says when they are not the song's published ones. */
+function paintStageNotice(song, source) {
+  const studioLink = `#/studio/${song.id}`;
+  let notice = null;
+  if (source === 'draft') notice = ['이 기기에만 저장된 초안이에요.', '스튜디오로', studioLink];
+  else if (source === 'sample') {
+    // On a song that has lyrics the way out is back to them, not into the studio.
+    notice =
+      knownLyrics(song) === true
+        ? ['자리만 채워 둔 예시 문장이에요.', '원래 가사로 돌아가기', `#/s/${song.id}`]
+        : ['자리만 채워 둔 예시 문장이에요.', '진짜 가사 넣기', studioLink];
+  }
   els.stageNotice.hidden = !notice;
   if (notice) {
     els.stageNoticeText.textContent = notice[0];
     els.stageNoticeLink.textContent = notice[1];
     els.stageNoticeLink.href = notice[2];
   }
-  els.outroNote.textContent = result.source === 'lrclib' ? '가사 싱크 제공 · LRCLIB' : '';
 }
-
-/**
- * Links opened inside a messenger run in that app's own browser, where video playback is
- * less dependable than in Safari or Chrome. KakaoTalk can hand a page over to the default browser.
- */
-const UA = navigator.userAgent || '';
-const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|FB_IAB|Line\/|NAVER\(inapp|DaumApps|everytimeApp/i.test(UA);
-const IN_KAKAOTALK = /KAKAOTALK/i.test(UA);
 
 function paintMoreLinks(view, song) {
   els.moreStudio.href = `#/studio/${song.id}`;
@@ -384,11 +543,19 @@ function paintMoreLinks(view, song) {
   els.moreSample.href = `#/s/${song.id}?sample=1`;
   els.moreStudio.hidden = view === 'studio';
   els.moreStage.hidden = view !== 'studio';
-  els.moreYoutube.href = `https://www.youtube.com/watch?v=${song.tracks[state.track]}`;
+  // The example is for seeing the stage before a song has lyrics. Where it has some (or that is
+  // not known yet) it would only replace them, and it is no use while it is already showing.
+  els.moreSample.hidden = knownLyrics(song) !== false || (view === 'stage' && state.sample);
+  els.moreYoutube.href = watchUrl(song);
   els.moreExternal.hidden = !IN_KAKAOTALK;
   if (IN_KAKAOTALK) {
     els.moreExternal.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(songLink(song))}`;
   }
+}
+
+/** The version being played, on YouTube itself. */
+function watchUrl(song) {
+  return `https://www.youtube.com/watch?v=${song.tracks[state.track]}`;
 }
 
 function songLink(song) {
@@ -396,6 +563,35 @@ function songLink(song) {
 }
 
 /* ---------- player ---------- */
+
+const TAP_HINT = '재생이 시작되지 않으면 영상 속 재생 버튼을 한 번 눌러 주세요.';
+const TAP_HINT_IN_APP = ' 메신저 앱 안에서 열었다면 Safari나 Chrome에서 여는 편이 더 잘 돼요.';
+const AD_NOTE = '광고가 끝나면 노래가 바로 시작돼요.';
+
+/**
+ * The two status lines beside the player stay in the page; only their text comes and goes.
+ * A screen reader announces text that changes inside a status region, but not always a region
+ * that merely stops being hidden. While a line is empty it makes no box at all ("contents"):
+ * nothing to see and no gap in the layout, yet still there for assistive technology.
+ * css/base.css is meant to say the same with ".taphint:empty"; this keeps it true without it.
+ */
+function setStatusLine(node, ...parts) {
+  node.replaceChildren(...parts);
+  node.style.display = parts.length ? '' : 'contents';
+}
+
+function setTapHint(blocked) {
+  if (!blocked) setStatusLine(els.tapHint);
+  else if (IN_APP) setStatusLine(els.tapHint, TAP_HINT, el('span', { id: 'tapHintInApp', text: TAP_HINT_IN_APP }));
+  else setStatusLine(els.tapHint, TAP_HINT);
+  root.classList.toggle('needs-tap', blocked);
+}
+
+function setAdNote(showing) {
+  if (showing) setStatusLine(els.adNote, AD_NOTE);
+  else setStatusLine(els.adNote);
+  root.classList.toggle('is-ad', showing);
+}
 
 async function ensurePlayer(videoId, recue) {
   state.wantVideo = videoId;
@@ -412,21 +608,23 @@ async function ensurePlayer(videoId, recue) {
     const player = await createPlayer(mount, {
       videoId,
       onState: onPlayerState,
-      onError: (code) => showPlayerError(describeError(code)),
+      onError: (code) => {
+        showPlayerError(describeError(code));
+        paintPlayButton(); // an error cancels a start that was under way
+      },
       onBlocked: (blocked) => {
-        els.tapHint.hidden = !blocked;
-        root.classList.toggle('needs-tap', blocked);
+        setTapHint(blocked);
+        paintPlayButton();
       },
-      onAd: (showing) => {
-        els.adNote.hidden = !showing;
-        root.classList.toggle('is-ad', showing);
-      },
+      onAd: setAdNote,
     });
     state.player = player;
     if (state.view === 'home') player.stop();
     else if (state.wantVideo && state.wantVideo !== videoId) player.cue(state.wantVideo, 0);
   } catch (err) {
     console.warn('[small stage] player failed to start', err);
+    // Whatever is left in the frame belongs to nobody; "다시 시도" and the play button build a new one.
+    els.playerFrame.replaceChildren();
     showPlayerError('YouTube 플레이어를 불러오지 못했어요. 연결 상태나 광고 차단 설정을 확인해 주세요.');
   } finally {
     state.playerLoading = false;
@@ -435,9 +633,7 @@ async function ensurePlayer(videoId, recue) {
 
 function showPlayerError(message) {
   els.playerErrorText.textContent = message;
-  els.playerErrorLink.href = state.song
-    ? `https://www.youtube.com/watch?v=${state.song.tracks[state.track]}`
-    : 'https://www.youtube.com/';
+  els.playerErrorLink.href = state.song ? watchUrl(state.song) : 'https://www.youtube.com/';
   els.playerError.hidden = false;
   els.playerRetry.hidden = Boolean(state.player);
 }
@@ -447,35 +643,69 @@ function hidePlayerError() {
 }
 
 function onPlayerState(code) {
+  const player = state.player;
+  if (player) {
+    // What was played up to this moment is counted before anything changes. After the last
+    // note the clock may stop a hair short of the full length.
+    const t = code === PS.ENDED ? Math.max(player.time(), totalSeconds()) : player.time();
+    played.sample(t, code === PS.PLAYING, performance.now(), player.rate());
+  }
   const playing = code === PS.PLAYING || code === PS.BUFFERING;
   root.classList.toggle('is-playing', playing);
-  setIcon(playIcon, playing ? 'pause' : 'play');
-  els.btnPlay.setAttribute('aria-label', playing ? '일시정지' : '재생');
+  paintPlayButton();
   setAwake(playing);
-  if (code === PS.PLAYING) hidePlayerError();
+  // Without a player of our own the error on screen is "the player did not load": it stays.
+  if (code === PS.PLAYING && player) hidePlayerError();
   if (state.view === 'studio') studio.onPlayerState();
   if (code === PS.ENDED) onEnded();
 }
 
 function onEnded() {
   if (state.view !== 'stage' || !state.song) return;
+  // Only the song itself ending counts, never something that ran in front of it.
+  if (!state.player || !state.player.hasStarted()) return;
   if (state.preview) {
     toast('미리 보기가 끝났어요.');
     return;
   }
   if (state.sample) return;
   showEnding();
-  state.played = 0; // the next run through is counted on its own
+  played.reset(); // the next run through is counted on its own
+}
+
+/**
+ * The song is sounding, or a start is under way (loading, or an ad in front of the song).
+ * A start that waits for a tap on the video itself is not under way: only the visitor can
+ * get it going, so the page's button goes back to offering play. Neither is the start of a
+ * video that answered with an error.
+ */
+function isActive(player) {
+  return player.isPlaying() || (player.isStarting() && !player.isBlocked() && !player.hasError());
+}
+
+/** The play button shows what a press will do. */
+function paintPlayButton() {
+  const active = Boolean(state.player) && isActive(state.player);
+  if (active === state.shownActive) return;
+  state.shownActive = active;
+  setIcon(playIcon, active ? 'pause' : 'play');
+  els.btnPlay.setAttribute('aria-label', active ? '일시정지' : '재생');
 }
 
 function togglePlay() {
   const player = state.player;
   if (!player) {
-    toast('영상을 불러오는 중이에요. 잠시만요.');
+    if (state.playerLoading) toast('영상을 불러오는 중이에요. 잠시만요.');
+    else if (state.song) {
+      // The player never arrived (blocked, or no connection): a press is a reason to try again.
+      toast('플레이어를 다시 불러 볼게요.');
+      ensurePlayer(state.song.tracks[state.track], true);
+    }
     return;
   }
-  if (player.isPlaying()) player.pause();
+  if (isActive(player)) player.pause();
   else player.play();
+  paintPlayButton();
 }
 
 function totalSeconds() {
@@ -484,7 +714,10 @@ function totalSeconds() {
 
 function seekTo(seconds) {
   if (!state.player) return;
-  state.player.seek(clamp(seconds, 0, Math.max(0, totalSeconds() - 0.25)));
+  const total = totalSeconds();
+  // Stay clear of the very end, where a seek would finish the song. Without a known length
+  // there is no end to stay clear of, and clamping would send every seek to 0.
+  state.player.seek(total > 0 ? clamp(seconds, 0, Math.max(0, total - 0.25)) : Math.max(0, seconds));
 }
 
 function seekBy(delta) {
@@ -493,8 +726,9 @@ function seekBy(delta) {
 
 function restart() {
   if (!state.player) return;
-  state.played = 0;
+  played.reset();
   state.player.playFrom(0);
+  paintPlayButton();
 }
 
 /* ---------- transport ---------- */
@@ -513,34 +747,54 @@ function resetTransport(song) {
   paintSeekFill(0, song.duration);
 }
 
+const shiftKey = (song) => `shift:${song.id}`;
+
+/** The tuner value kept for a song, unless its offset in data/songs.json has changed since. */
+function savedShift(song) {
+  const saved = store.get(shiftKey(song));
+  const shift = readShift(saved, song.offset);
+  if (saved != null && shift === 0) store.remove(shiftKey(song)); // stale: it must not come back later
+  return shift;
+}
+
+/**
+ * The visitor's own correction. A draft preview leaves it out: it has to show the lines exactly
+ * where the studio put them, or a leftover value would be "fixed" into the draft.
+ */
+function userShift() {
+  return state.preview ? 0 : state.userShift;
+}
+
 function lyricShift() {
-  return (state.song ? state.song.offset : 0) + state.userShift;
+  return (state.song ? state.song.offset : 0) + userShift();
 }
 
 function paintShift() {
-  const v = state.userShift;
+  const v = userShift();
   els.shiftValue.textContent = v === 0 ? '0.0초' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}초`;
   els.shiftReset.disabled = v === 0;
   els.btnSync.classList.toggle('is-set', v !== 0);
+  // Disabled, not hidden: the row of buttons keeps its shape.
+  els.btnSync.disabled = state.preview;
 }
 
 function setShift(value) {
-  if (!state.song) return;
-  state.userShift = Math.round(clamp(value, -5, 5) * 10) / 10;
-  if (state.userShift === 0) store.remove(`shift:${state.song.id}`);
-  else store.set(`shift:${state.song.id}`, state.userShift);
+  if (!state.song || state.preview) return;
+  state.userShift = tidyShift(value);
+  const packed = packShift(state.userShift, state.song.offset);
+  if (packed) store.set(shiftKey(state.song), packed);
+  else store.remove(shiftKey(state.song));
   paintShift();
 }
 
 function setTuner(open) {
-  els.tuner.hidden = !open;
-  els.btnSync.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const show = open && !state.preview;
+  els.tuner.hidden = !show;
+  els.btnSync.setAttribute('aria-expanded', show ? 'true' : 'false');
 }
 
-function frame(now) {
+function frame() {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.5, Math.max(0, (now - state.lastFrame) / 1000));
-  state.lastFrame = now;
   if (state.view === 'home' || !state.song) return;
 
   const player = state.player;
@@ -561,13 +815,11 @@ function frame(now) {
     els.seekbar.setAttribute('aria-valuetext', `${formatClock(shown)} / ${formatClock(total)}`);
   }
   paintSeekFill(shown, total);
+  paintPlayButton(); // a start can be asked for or cancelled without the player reporting a new state
+  if (player) played.sample(t, player.state() === PS.PLAYING, performance.now(), player.rate());
 
-  if (state.view === 'stage') {
-    stage.update(shown + lyricShift());
-    if (player && player.state() === PS.PLAYING) state.played += dt;
-  } else {
-    studio.update(t);
-  }
+  if (state.view === 'stage') stage.update(shown + lyricShift());
+  else studio.update(t);
 }
 
 /* ---------- ending ---------- */
@@ -586,9 +838,12 @@ function showEnding() {
   els.ticketArtist.textContent = song.artist;
   els.ticketDate.textContent = `${today.getFullYear()}.${two(today.getMonth() + 1)}.${two(today.getDate())}`;
   els.ticketTime.textContent = formatClock(total);
-  els.ticketStamp.textContent = total > 0 && state.played >= total * 0.85 ? '완창' : '참 잘했어요';
+  els.ticketStamp.textContent = sangItThrough(played.seconds(), total) ? '완창' : '참 잘했어요';
   els.ticketName.value = store.get('name', '') || '';
   openDialog(els.ending);
+  // The ticket takes the focus, not the name field (a phone would raise its keyboard over the
+  // ticket) and not a button (a Space or Enter still held from the song would press it).
+  els.ticket.focus({ preventScroll: true });
 }
 
 /* ---------- sharing ---------- */
@@ -616,28 +871,17 @@ async function copyText(text) {
 
 /* ---------- keeping the screen awake while singing ---------- */
 
-let wakeLock = null;
-async function setAwake(on) {
-  try {
-    if (on) {
-      if (wakeLock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
-      wakeLock = await navigator.wakeLock.request('screen');
-      wakeLock.addEventListener('release', () => {
-        wakeLock = null;
-      });
-    } else if (wakeLock) {
-      const lock = wakeLock;
-      wakeLock = null;
-      await lock.release();
-    }
-  } catch {
-    wakeLock = null; // not allowed right now; the video itself usually keeps the screen on
-  }
-}
+const awake = createAwake(
+  () => navigator.wakeLock.request('screen'),
+  () => 'wakeLock' in navigator && document.visibilityState === 'visible',
+);
+const setAwake = (on) => awake.set(on);
 
 /* ---------- wiring ---------- */
 
 function wire() {
+  setTapHint(false);
+  setAdNote(false);
   els.btnPlay.addEventListener('click', togglePlay);
   els.btnRestart.addEventListener('click', restart);
   els.btnBack.addEventListener('click', () => seekBy(-10));
@@ -657,6 +901,18 @@ function wire() {
   els.seekbar.addEventListener('pointerup', endScrub);
   els.seekbar.addEventListener('pointercancel', endScrub);
   els.seekbar.addEventListener('blur', endScrub);
+  // A slider's own keys are no use here: the arrows would move a tenth of a second, and End
+  // would run the song out and print a ticket. The arrows jump 5 s, like everywhere on the stage.
+  els.seekbar.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const jump = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5 }[event.key];
+    if (jump) {
+      event.preventDefault();
+      seekBy(jump);
+    } else if (['Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+      event.preventDefault();
+    }
+  });
 
   els.trackSeg.addEventListener('click', (event) => {
     const button = event.target.closest('[data-track]');
@@ -671,6 +927,19 @@ function wire() {
 
   els.playerRetry.addEventListener('click', () => {
     if (state.song) ensurePlayer(state.song.tracks[state.track], true);
+  });
+
+  els.lyricsRetry.addEventListener('click', async () => {
+    const song = state.song;
+    if (!song || state.view !== 'stage' || state.lyricsBusy) return; // one request at a time
+    const token = state.nav;
+    await loadStage(song, token);
+    if (token !== state.nav || els.stageFailed.hidden) return;
+    // Failed again. Offline that takes no time at all and the panel looks exactly as before,
+    // so say that the press was heard.
+    toast('아직 가사를 불러오지 못했어요. 잠시 뒤에 다시 시도해 주세요.');
+    // The button was disabled while the request ran, and a disabled button may lose the focus.
+    if (document.activeElement === document.body) els.lyricsRetry.focus();
   });
 
   // "more" sheet
@@ -697,7 +966,6 @@ function wire() {
       paintSize(button.dataset.size);
     });
   }
-  els.tapHintInApp.hidden = !IN_APP;
   const savedSize = store.get('lyricSize', 'm');
   paintSize(['s', 'm', 'l'].includes(savedSize) ? savedSize : 'm');
 
@@ -708,18 +976,30 @@ function wire() {
     restart();
   });
   els.ticketName.addEventListener('input', () => store.set('name', els.ticketName.value.slice(0, 12)));
+  // "Done" on a phone keyboard: put the keyboard away so the ticket can be captured.
+  els.ticketName.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) els.ticketName.blur();
+  });
+
+  const isSpace = (event) => event.code === 'Space' || event.key === ' ';
+  let spaceUsed = false; // the Space that is down right now was taken as a shortcut
 
   document.addEventListener('keydown', (event) => {
+    if (isSpace(event) && !event.repeat) spaceUsed = false;
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     if (document.querySelector('dialog[open]')) return;
     if (state.view === 'studio') {
-      if (studio.handleKey(event)) event.preventDefault();
+      if (studio.handleKey(event)) {
+        event.preventDefault();
+        if (isSpace(event)) spaceUsed = true;
+      }
       return;
     }
     if (state.view !== 'stage' || isTypingTarget(event.target)) return;
     const onControl = event.target.closest && event.target.closest('button, a, summary');
-    if ((event.code === 'Space' || event.key === ' ') && !onControl) {
+    if (isSpace(event) && !onControl) {
       event.preventDefault();
+      spaceUsed = true;
       if (!event.repeat) togglePlay();
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -729,15 +1009,23 @@ function wire() {
       seekBy(5);
     }
   });
-  // A Space that was used as a tap must not also "click" whichever button has focus.
+  // A Space that was used as a shortcut (a tap in the studio) must not also "click" whichever
+  // button has the focus. Any other Space is left alone, and so is every key inside an open sheet.
   document.addEventListener('keyup', (event) => {
-    if (state.view !== 'studio' || studio.step !== 'sync') return;
-    if ((event.code === 'Space' || event.key === ' ') && !isTypingTarget(event.target)) event.preventDefault();
+    if (!isSpace(event)) return;
+    const used = spaceUsed;
+    spaceUsed = false;
+    if (used && !document.querySelector('dialog[open]')) event.preventDefault();
   });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.player && state.player.isPlaying()) setAwake(true);
+    if (document.visibilityState === 'hidden') {
+      studio.leave(); // a phone may never bring this page back
+      return;
+    }
+    if (state.player && state.player.isPlaying()) setAwake(true);
   });
+  addEventListener('pagehide', () => studio.leave());
   addEventListener('hashchange', route);
 }
 
@@ -749,6 +1037,13 @@ function applySite(site) {
 
 async function boot() {
   wire();
+  initThemes(); // needs no song list: the palette button works while the list is on its way
+  // index.html holds the "loading" item from the start, out of sight; it is only shown when the
+  // list takes a moment, so an ordinary visit does not see it flash by.
+  const loadingItem = $('li', els.songList);
+  const slow = setTimeout(() => {
+    if (loadingItem) loadingItem.classList.remove('visually-hidden');
+  }, LOADING_AFTER);
   try {
     const registry = await loadRegistry();
     state.site = registry.site;
@@ -758,10 +1053,11 @@ async function boot() {
     els.songList.replaceChildren(
       el('li', { class: 'songlist__error', text: '곡 목록을 불러오지 못했어요. 새로고침해 주세요.' }),
     );
-    initThemes('');
     return;
+  } finally {
+    clearTimeout(slow);
   }
-  initThemes(state.site.theme);
+  useSiteTheme(state.site.theme);
   applySite(state.site);
   renderHome();
   route();

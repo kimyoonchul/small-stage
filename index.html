@@ -23,7 +23,6 @@
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://www.youtube.com">
   <link rel="preconnect" href="https://i.ytimg.com">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link rel="stylesheet" href="css/base.css">
   <link rel="stylesheet" href="css/themes.css">
   <script>
@@ -31,13 +30,24 @@
     (function () {
       var known = ['aura', 'editorial', 'spotlight', 'kitsch'];
       var pick = '';
-      try { pick = new URLSearchParams(location.search).get('theme') || ''; } catch (e) {}
+      // ?theme= may sit before the hash or after it (#/s/song?theme=id); the one before the hash wins.
+      // themeParams() in js/themes.js reads the address the same way.
+      var hash = location.hash || '';
+      var cut = hash.indexOf('?');
+      var queries = [location.search, cut < 0 ? '' : hash.slice(cut + 1)];
+      for (var i = 0; i < queries.length && known.indexOf(pick) < 0; i++) {
+        try { pick = new URLSearchParams(queries[i]).get('theme') || ''; } catch (e) { pick = ''; }
+      }
       if (known.indexOf(pick) < 0) {
         try { pick = JSON.parse(localStorage.getItem('smallstage:theme') || '""'); } catch (e) { pick = ''; }
       }
       if (known.indexOf(pick) >= 0) document.documentElement.setAttribute('data-theme', pick);
     })();
   </script>
+  <!-- The web font comes from another host. Loaded this way it cannot hold up the first paint or
+       the scripts: the page shows in the system font and swaps when the font arrives. -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"></noscript>
 </head>
 <body>
   <svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">
@@ -99,7 +109,7 @@
           <h2 class="sectionhead__title" id="songsHeading">선곡</h2>
           <span class="sectionhead__count" id="songCount"></span>
         </div>
-        <ol class="songlist" id="songList"></ol>
+        <ol class="songlist" id="songList"><li class="songlist__error visually-hidden">곡 목록을 불러오는 중이에요.</li></ol>
       </section>
 
       <footer class="homefoot">
@@ -110,13 +120,15 @@
 
     <!-- 무대 · 싱크 스튜디오 -->
     <main class="view play" id="viewPlay" hidden>
-      <section class="deck" id="deck" data-shape="wide" aria-label="재생 중인 곡">
+      <section class="deck" id="deck" data-shape="wide" aria-label="재생 중인 곡" tabindex="-1">
         <!-- Nothing may sit on top of the YouTube player: hints and errors go beside it. -->
         <div class="playercard" id="playerCard">
           <div class="playercard__frame" id="playerFrame"><div id="ytMount"></div></div>
         </div>
-        <p class="taphint" id="tapHint" role="status" hidden>재생이 시작되지 않으면 영상 속 재생 버튼을 한 번 눌러 주세요.<span id="tapHintInApp" hidden> 메신저 앱 안에서 열었다면 Safari나 Chrome에서 여는 편이 더 잘 돼요.</span></p>
-        <p class="taphint taphint--quiet" id="adNote" role="status" hidden>광고가 끝나면 노래가 바로 시작돼요.</p>
+        <!-- Two status lines. They stay in the page and only their text comes and goes (js/app.js),
+             which is what makes a screen reader announce them. -->
+        <p class="taphint" id="tapHint" role="status"></p>
+        <p class="taphint taphint--quiet" id="adNote" role="status"></p>
         <div class="playererror" id="playerError" role="alert" hidden>
           <p id="playerErrorText"></p>
           <div class="playererror__actions">
@@ -126,7 +138,7 @@
         </div>
         <div class="nowplaying">
           <div class="nowplaying__text">
-            <h1 class="nowplaying__title" id="npTitle"></h1>
+            <h1 class="nowplaying__title" id="npTitle" tabindex="-1"></h1>
             <p class="nowplaying__artist" id="npArtist"></p>
           </div>
           <div class="seg" id="trackSeg" role="group" aria-label="반주 고르기" hidden>
@@ -142,13 +154,14 @@
           <span id="stageNoticeText"></span>
           <a id="stageNoticeLink" href="#/"></a>
         </p>
-        <div class="lyrics" id="lyrics" tabindex="0">
+        <div class="lyrics is-before-start" id="lyrics" role="group" aria-label="가사" tabindex="0">
           <header class="lyrics__intro">
             <p class="eyebrow">now on stage</p>
-            <h2 class="lyrics__title" id="introTitle"></h2>
+            <h2 class="lyrics__title" id="introTitle" tabindex="-1"></h2>
             <p class="lyrics__artist" id="introArtist"></p>
             <p class="lyrics__credits" id="introCredits"></p>
           </header>
+          <p class="lyrics__artist" id="lyricsLoading" role="status" hidden>가사를 불러오는 중이에요.</p>
           <ol class="lyrics__list" id="lyricsList"></ol>
           <footer class="lyrics__outro"><p id="outroNote"></p></footer>
         </div>
@@ -159,6 +172,14 @@
           <div class="stageempty__actions">
             <a class="btn btn--primary" id="emptySample" href="#/">예시로 화면 미리 보기</a>
             <a class="btn btn--ghost" id="emptyStudio" href="#/">가사 넣기 · 싱크 스튜디오</a>
+          </div>
+        </div>
+        <!-- Not the same as "no lyrics yet": they may well exist, the request just did not get through. -->
+        <div class="stageempty" id="stageFailed" hidden>
+          <h2 class="stageempty__title">가사를 불러오지 못했어요</h2>
+          <p class="stageempty__text">연결이 잠시 불안정한 것 같아요. 노래는 그대로 들을 수 있어요.</p>
+          <div class="stageempty__actions">
+            <button class="btn btn--primary" id="lyricsRetry" type="button">다시 시도</button>
           </div>
         </div>
       </section>
@@ -219,7 +240,7 @@
             <button class="btn btn--small btn--ghost" id="shiftLater" type="button" aria-label="모든 줄을 0.1초 늦추기">+0.1초</button>
           </div>
           <div class="studio__note">
-            <p><strong>모두에게 보이게 하려면</strong> 저장한 파일을 사이트 폴더의 <code id="savePath">lyrics/</code> 자리에 넣고 다시 배포하세요. 그 전까지 초안은 이 기기에서만 보여요.</p>
+            <p><strong>모두에게 보이게 하려면</strong> 저장한 파일을 사이트 폴더의 <code id="savePath">lyrics/</code> 자리에 넣고 다시 배포하세요. 그 전까지 초안은 이 기기에서만 보여요. 사이트를 관리하지 않는다면 저장한 파일을 사이트 주인에게 보내 주세요.</p>
           </div>
           <button class="btn btn--small btn--quiet" id="saveReset" type="button">이 곡의 초안 지우기</button>
         </div>
@@ -231,7 +252,7 @@
           <button class="btn btn--small btn--ghost" type="button" data-shift="-0.1" aria-label="가사를 0.1초 늦게">가사 늦게</button>
           <output class="tuner__value" id="shiftValue" aria-live="polite">0.0초</output>
           <button class="btn btn--small btn--ghost" type="button" data-shift="0.1" aria-label="가사를 0.1초 빠르게">가사 빠르게</button>
-          <button class="btn btn--small btn--quiet" id="shiftReset" type="button" disabled>처음으로</button>
+          <button class="btn btn--small btn--quiet" id="shiftReset" type="button" disabled>원래대로</button>
         </div>
         <div class="transport__seek">
           <span class="transport__time" id="timeNow">0:00</span>
@@ -296,7 +317,7 @@
         <a class="sheet__link" id="moreStudio" href="#/">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg>가사 싱크 편집하기
         </a>
-        <a class="sheet__link" id="moreSample" href="#/">
+        <a class="sheet__link" id="moreSample" href="#/" hidden>
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg>예시 가사로 화면 보기
         </a>
         <a class="sheet__link" id="moreYoutube" href="https://www.youtube.com/" target="_blank" rel="noopener">
@@ -315,7 +336,7 @@
   <!-- 엔딩 -->
   <dialog class="ending" id="ending" aria-labelledby="ticketTitle">
     <div class="ending__panel">
-      <article class="ticket" id="ticket">
+      <article class="ticket" id="ticket" tabindex="-1" autofocus aria-labelledby="ticketLabel ticketTitle">
         <header class="ticket__head">
           <span class="ticket__brand js-wordmark">small stage</span>
           <span class="ticket__no" id="ticketNo">No. 0001</span>
@@ -323,7 +344,7 @@
         <div class="ticket__main">
           <div class="ticket__cover"><img id="ticketCover" alt="" width="320" height="180"></div>
           <div class="ticket__song">
-            <p class="ticket__label">오늘의 무대</p>
+            <p class="ticket__label" id="ticketLabel">오늘의 무대</p>
             <h2 class="ticket__title" id="ticketTitle"></h2>
             <p class="ticket__artist" id="ticketArtist"></p>
           </div>
@@ -337,7 +358,7 @@
         <footer class="ticket__foot">
           <label class="ticket__singer">
             <span>SINGER</span>
-            <input id="ticketName" type="text" maxlength="12" autocomplete="off" placeholder="이름을 적어 보세요">
+            <input id="ticketName" type="text" maxlength="12" autocomplete="off" enterkeyhint="done" placeholder="이름을 적어 보세요">
           </label>
           <span class="ticket__stamp" id="ticketStamp">완창</span>
         </footer>

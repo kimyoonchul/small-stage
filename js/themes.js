@@ -40,6 +40,34 @@ export const THEMES = [
 
 const byId = (id) => THEMES.find((t) => t.id === id) || null;
 
+/**
+ * The theme ids a link asks for with ?theme=, in the order they count.
+ *
+ * The parameter may sit before the hash (.../?theme=id#/s/song) or after it
+ * (.../#/s/song?theme=id, which is what adding it to the end of a copied song link gives).
+ * The one before the hash wins. The inline script in index.html reads the address the same
+ * way before the first paint; tests/themes.test.mjs holds the two to the same answers.
+ * @param {string} search location.search
+ * @param {string} hash location.hash
+ * @returns {string[]}
+ */
+export function themeParams(search, hash) {
+  const ids = [];
+  const read = (query) => {
+    try {
+      const id = new URLSearchParams(query).get('theme');
+      if (id) ids.push(id);
+    } catch {
+      /* a query that cannot be read names no theme */
+    }
+  };
+  read(String(search || ''));
+  const text = String(hash || '');
+  const cut = text.indexOf('?');
+  if (cut >= 0) read(text.slice(cut + 1));
+  return ids;
+}
+
 function ensureStylesheet(href) {
   for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
     if (link.getAttribute('href') === href) return;
@@ -68,10 +96,16 @@ export function applyTheme(id, { persist = false } = {}) {
   return theme.id;
 }
 
-/**
- * @param {string} siteDefault theme id from data/songs.json
- */
-export function initThemes(siteDefault) {
+let wired = false;
+let fromUrl = null; // the theme this visit's link asked for, read once
+
+/** The visitor's own choice: the link's ?theme= for this visit, then the saved one. null when neither. */
+function chosenTheme() {
+  return fromUrl || byId(store.get('theme', ''));
+}
+
+/** Builds the picker and hooks up its button. Once: a second call would double every listener. */
+function wirePicker() {
   const dialog = $('#sheetTheme');
   const list = $('#themeList');
   const button = $('#btnTheme');
@@ -118,16 +152,38 @@ export function initThemes(siteDefault) {
 
   wireDialog(dialog);
   button.addEventListener('click', () => openDialog(dialog));
+}
 
-  // ?theme= wins for this visit, then the saved choice, then the site default.
-  let fromUrl = '';
-  try {
-    fromUrl = new URLSearchParams(location.search).get('theme') || '';
-  } catch {
-    fromUrl = '';
+/**
+ * Sets the picker up and applies the visitor's own choice: ?theme= for this visit, then the
+ * saved one. It does not need the song list, so the palette button works while the list is
+ * still loading; the site's default follows through useSiteTheme() once it is known.
+ * @param {string} [siteDefault] theme id from data/songs.json, when it is already at hand
+ */
+export function initThemes(siteDefault = '') {
+  if (!wired) {
+    wired = true;
+    wirePicker();
+    let ids = [];
+    try {
+      ids = themeParams(location.search, location.hash);
+    } catch {
+      ids = [];
+    }
+    fromUrl = ids.map(byId).find(Boolean) || null;
   }
-  const saved = store.get('theme', '');
-  const pick = byId(fromUrl) || byId(saved) || byId(siteDefault) || THEMES[0];
+  // Without a choice or a default, stay with what the page is already showing.
+  const pick = chosenTheme() || byId(siteDefault) || byId(document.documentElement.dataset.theme) || THEMES[0];
   applyTheme(pick.id);
-  return { close: () => closeDialog(dialog) };
+  return { close: () => closeDialog($('#sheetTheme')) };
+}
+
+/**
+ * The default theme from data/songs.json. It only applies to a visitor who came with no
+ * ?theme= and has not picked a theme, here or on an earlier visit.
+ * @param {string} siteDefault
+ */
+export function useSiteTheme(siteDefault) {
+  if (chosenTheme() || !byId(siteDefault)) return;
+  applyTheme(siteDefault);
 }
