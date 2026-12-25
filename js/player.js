@@ -5,6 +5,9 @@
  * before a song YouTube may show an ad, and during it the player's own clock is the ad's.
  * While playing, time() extrapolates between the player's reports with performance.now()
  * and eases toward each new report, snapping on seeks.
+ *
+ * "Started" below always means the song itself: an ad, or another video the visitor
+ * starts inside the embed, never counts as the song playing or ending.
  */
 
 export const PS = Object.freeze({ UNSTARTED: -1, ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3, CUED: 5 });
@@ -70,7 +73,13 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   let blocked = false;
   let ad = false;
   let started = false; // the song itself has begun since the last cue or load
-  let afterAd = null; // a position asked for while an ad was running
+  let afterAd = null; // a position asked for during an ad or a pending start; the song comes in there
+  let wantPlay = false; // the page asked for playback and nothing has cancelled that since
+  let errored = false; // a video error was reported since the last cue or load
+  let dead = false; // never became ready in time: destroyed, and its events mean nothing
+  let previousVideo = null; // the video currentVideo replaced, and when
+  let changedAt = 0;
+  let ownSeen = null; // the video this player has been seen playing under the id it was given
 
   // clock state
   let anchorMedia = 0;
@@ -88,7 +97,6 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   const setAd = (value) => {
     if (ad === value) return;
     ad = value;
-    if (!value) afterAd = null;
     if (onAd) onAd(value);
   };
 
@@ -98,7 +106,16 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   };
 
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('youtube-player-timeout')), 20000);
+    const timer = setTimeout(() => {
+      // An iframe that wakes up later would play with nothing on the page listening.
+      dead = true;
+      try {
+        yt.destroy();
+      } catch {
+        /* nothing to remove */
+      }
+      reject(new Error('youtube-player-timeout'));
+    }, 20000);
     const playerVars = {
       playsinline: 1, // stay in the page on iPhone instead of going fullscreen
       controls: 0, // the page has its own transport
@@ -117,6 +134,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
       playerVars,
       events: {
         onReady: () => {
+          if (dead) return;
           clearTimeout(timer);
           ready = true;
           try {
@@ -127,15 +145,26 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
           resolve();
         },
         onStateChange: (event) => {
-          code = event.data;
+          if (dead) return;
+          let next = event.data;
+          if (next === PS.PLAYING && foreignVideo()) {
+            // Not the song: put the song back, and keep this playback away from the page.
+            cue(currentVideo, 0);
+            return;
+          }
+          // Before the song has started, "ended" is about whatever ran in front of it.
+          if (next === PS.ENDED && !started) next = PS.UNSTARTED;
+          code = next;
           if (code === PS.PLAYING) {
             // Loading a video may or may not reset the speed, and no event says which.
             const rate = Number(call(() => yt.getPlaybackRate()));
             if (rate > 0) playbackRate = rate;
+            errored = false; // it plays after all
             if (!started) {
               started = true;
               if (afterAd != null) {
                 const t = afterAd;
+                afterAd = null;
                 hold = { t, until: performance.now() + 1500 };
                 call(() => yt.seekTo(t, true));
               } else {
@@ -149,25 +178,33 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
             setBlocked(false);
             setAd(false);
           } else if (code === PS.PAUSED || code === PS.ENDED) {
+            wantPlay = false;
             stopWatch();
-            setAd(false);
+            if (started) setAd(false); // a paused ad is still in front of the song
           } else if (code === PS.UNSTARTED && !startWatch && !started) {
             watchStart(false); // started from YouTube's own button: there may be an ad first
           }
           if (onState) onState(code);
         },
         onPlaybackRateChange: (event) => {
+          if (dead) return;
           // Re-anchor so the old rate is not applied to time that has already passed.
           anchorMedia = time();
           anchorPerf = performance.now();
           playbackRate = Number(event.data) || 1;
         },
         onError: (event) => {
+          if (dead) return;
+          errored = true;
+          wantPlay = false;
           stopWatch();
+          setBlocked(false); // the hint would point at a video that cannot play
           setAd(false);
           if (onError) onError(Number(event.data));
         },
-        onAutoplayBlocked: () => setBlocked(true),
+        onAutoplayBlocked: () => {
+          if (!dead && !errored) setBlocked(true);
+        },
       },
     });
   });
@@ -179,6 +216,31 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     } catch {
       return 0;
     }
+  }
+
+  /**
+   * True when what is playing is a video this wrapper never asked for, for example one
+   * picked from YouTube's end screen. Says no whenever the player's URL cannot be read.
+   */
+  function foreignVideo() {
+    let url = '';
+    try {
+      url = String(yt.getVideoUrl() || '');
+    } catch {
+      return false;
+    }
+    const found = /[?&]v=([\w-]{11})(?![\w-])/.exec(url);
+    if (!found || !currentVideo) return false;
+    if (found[1] === currentVideo) {
+      ownSeen = currentVideo;
+      return false;
+    }
+    // The comparison is trusted only once it has been seen to hold for this video. If YouTube
+    // plays the song under another id (a regional copy, say), putting it back would never end.
+    if (ownSeen !== currentVideo) return false;
+    // Just after a switch the player may still be reporting the video it is leaving.
+    if (found[1] === previousVideo && performance.now() - changedAt < 5000) return false;
+    return true;
   }
 
   /** Current position in the song, in seconds, smooth enough to animate with. */
@@ -226,8 +288,12 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     const began = performance.now();
     let last = rawTime();
     let moving = 0;
+    let acknowledged = false; // the player answered the request with "unstarted"
     startWatch = setInterval(() => {
       if (code !== PS.UNSTARTED && code !== PS.CUED) return; // a state change sorts this out
+      if (code === PS.UNSTARTED) acknowledged = true;
+      // A request that was answered may just be slow (an ad loading); one that was not is stuck.
+      const patience = acknowledged ? 4000 : 2400;
       const raw = rawTime();
       const moved = Math.abs(raw - last) > 0.05;
       last = raw;
@@ -235,7 +301,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
       if (moving >= 2) {
         setBlocked(false);
         setAd(true);
-      } else if (asked && !ad && !moved && performance.now() - began >= 2400) {
+      } else if (asked && !ad && !moved && performance.now() - began >= patience) {
         setBlocked(true);
       }
     }, 500);
@@ -251,10 +317,22 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   }
 
   const waiting = () => code === PS.CUED || code === PS.UNSTARTED;
+  const isStarting = () => wantPlay && !started;
+
+  function setVideo(id) {
+    if (id !== currentVideo) {
+      previousVideo = currentVideo;
+      changedAt = performance.now();
+    }
+    currentVideo = id;
+  }
 
   function reset(startSeconds) {
     cueStart = Math.max(0, Number(startSeconds) || 0);
     started = false;
+    afterAd = null;
+    wantPlay = false;
+    errored = false;
     hold = null;
     stopWatch();
     setBlocked(false);
@@ -262,22 +340,23 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   }
 
   function cue(id, startSeconds = 0) {
-    currentVideo = id;
+    setVideo(id);
     reset(startSeconds);
     call(() => yt.cueVideoById({ videoId: id, startSeconds: cueStart }));
   }
 
   function load(id, startSeconds = 0) {
-    currentVideo = id;
+    setVideo(id);
     reset(startSeconds);
+    wantPlay = true;
     call(() => yt.loadVideoById({ videoId: id, startSeconds: cueStart }));
     watchStart(true);
   }
 
   function seek(seconds, settleMs = 1200) {
     const t = Math.max(0, Number(seconds) || 0);
-    if (ad) {
-      // Leave the ad alone; the song starts from here once it is over.
+    if (ad || (isStarting() && waiting())) {
+      // Leave the ad, or the start that is under way, alone; the song comes in from here.
       afterAd = t;
       cueStart = t;
       return;
@@ -288,13 +367,16 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
       return;
     }
     if (!started) cueStart = t; // still loading: this is where the song will come in
+    afterAd = null; // this one is newer
     hold = { t, until: performance.now() + settleMs };
     call(() => yt.seekTo(t, true));
   }
 
   function play() {
     call(() => yt.playVideo()); // first, so the tap that asked for it still counts
-    if (code !== PS.PLAYING && code !== PS.BUFFERING) watchStart(true);
+    wantPlay = true;
+    // After an error nothing is blocked: the video cannot play, and the page says so.
+    if (!errored && code !== PS.PLAYING && code !== PS.BUFFERING) watchStart(true);
   }
 
   return {
@@ -303,8 +385,8 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     /** Jump to a position and make sure the music is running from there. */
     playFrom(seconds) {
       const t = Math.max(0, Number(seconds) || 0);
-      if (ad) {
-        seek(t);
+      if (ad || (isStarting() && code === PS.UNSTARTED)) {
+        seek(t); // loading again would throw the ad or the pending start away
         return;
       }
       if (waiting()) {
@@ -317,6 +399,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     },
     play,
     pause() {
+      wantPlay = false;
       stopWatch();
       call(() => yt.pauseVideo());
     },
@@ -326,13 +409,21 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
     },
     seek,
     time,
+    /** Length of the song; 0 until it has started, because before that it may be an ad's. */
     duration() {
+      if (!started) return 0;
       const d = call(() => yt.getDuration());
       return Number.isFinite(d) && d > 0 ? d : 0;
     },
     state: () => code,
     /** True while sound is coming, or about to (buffering after play). */
     isPlaying: () => code === PS.PLAYING || code === PS.BUFFERING,
+    /** True from a request to play until the song itself starts or the request is cancelled. */
+    isStarting,
+    /** True once the song itself has begun since the last cue or load. */
+    hasStarted: () => started,
+    /** True when a video error was reported since the last cue or load. */
+    hasError: () => errored,
     isBlocked: () => blocked,
     /** True while an ad is running in front of the song. */
     isAd: () => ad,

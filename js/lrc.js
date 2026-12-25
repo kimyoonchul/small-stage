@@ -249,6 +249,42 @@ export function estimatePace(sorted, layouts) {
   return clamp(median, 0.18, 1.2);
 }
 
+/** Lines that start this close together (seconds) cannot be told apart while singing. */
+const SAME_START = 0.05;
+
+/**
+ * Lines that share a start time become one row: only one item can be the active one at a
+ * given moment, so the first of such a pair would never light up.
+ */
+function mergeSameStart(sorted) {
+  const out = [];
+  for (const line of sorted) {
+    const text = String(line.text).trim();
+    const prev = out[out.length - 1];
+    if (!prev || line.t - prev.t >= SAME_START) {
+      out.push({
+        t: line.t,
+        end: Number.isFinite(line.end) ? line.end : null,
+        text,
+        words: line.words && line.words.length ? line.words : null,
+      });
+      continue;
+    }
+    if (text === prev.text) continue; // the same row written twice
+    if (Number.isFinite(line.end)) prev.end = prev.end == null ? line.end : Math.max(prev.end, line.end);
+    // Word times survive only when both halves have them; otherwise the row is timed as a whole.
+    if (prev.words && line.words && line.words.length) {
+      const head = prev.words.map((w) => ({ t: w.t, text: w.text }));
+      head[head.length - 1].text += ' / ';
+      prev.words = head.concat(line.words);
+    } else {
+      prev.words = null;
+    }
+    prev.text = `${prev.text} / ${text}`;
+  }
+  return out;
+}
+
 /**
  * Turns synced lines into the list the stage plays through:
  * lyric lines, plus "wait" items for the intro and long instrumental breaks.
@@ -258,10 +294,12 @@ export function estimatePace(sorted, layouts) {
  */
 export function buildTimeline(lines, duration) {
   const songEnd = Number.isFinite(duration) && duration > 0 ? duration : null;
-  const src = (lines || [])
-    .filter((l) => l && Number.isFinite(l.t) && String(l.text ?? '').trim())
-    .slice()
-    .sort((a, b) => a.t - b.t);
+  const src = mergeSameStart(
+    (lines || [])
+      .filter((l) => l && Number.isFinite(l.t) && String(l.text ?? '').trim())
+      .slice()
+      .sort((a, b) => a.t - b.t),
+  );
   const layouts = src.map((l) => layoutLine(l.text, l.words));
   const pace = estimatePace(src, layouts);
 
@@ -276,24 +314,36 @@ export function buildTimeline(lines, duration) {
     const limit = Math.max(line.t + 0.2, next ? next.t : songEnd != null ? songEnd : line.t + natural + 4);
     const room = limit - line.t;
 
+    // With word times only the length of the last word is a guess; without them the whole line is.
+    const timed = layout.wordUnits && line.words && line.words.length ? line.words : null;
+    const tailStart = timed ? clamp(timed[timed.length - 1].t, line.t, limit) : line.t;
+    const tailNatural = timed
+      ? clamp((layout.total - (timed.length > 1 ? layout.wordUnits[timed.length - 2] : 0)) * pace, 0.3, 4)
+      : natural;
+    const hasEnd = Number.isFinite(line.end) && line.end > line.t;
+
     let fillEnd;
-    if (Number.isFinite(line.end) && line.end > line.t) {
-      fillEnd = Math.min(line.end, limit);
+    if (hasEnd) {
+      // An end marker far past what the words need (the end of a break, the end of the track)
+      // is not where the singing stops. The cap is loose so a note held on purpose still fits.
+      fillEnd = Math.min(line.end, limit, tailStart + Math.max(tailNatural * 3, tailNatural + 8));
     } else if (room > Math.max(INTERLUDE_MIN + 1, natural * 1.8 + 1.5)) {
       // Far more room than the words need: the rest is an instrumental break.
       fillEnd = line.t + Math.min(natural * 1.1 + 0.3, room - 1);
     } else {
       fillEnd = limit - Math.min(0.25, room * 0.1);
     }
+    // The estimate above knows nothing of word times: the last word must still get its turn.
+    if (timed && !hasEnd) fillEnd = Math.min(limit, Math.max(fillEnd, tailStart + tailNatural));
     fillEnd = Math.max(fillEnd, line.t + 0.2);
 
     // Where the fill is at which moment: one segment, or one per timed word.
     const segs = [];
-    if (layout.wordUnits && line.words && line.words.length) {
+    if (timed) {
       let from = 0;
-      line.words.forEach((w, k) => {
+      timed.forEach((w, k) => {
         const t0 = clamp(w.t, line.t, fillEnd);
-        const nextWord = line.words[k + 1];
+        const nextWord = timed[k + 1];
         const t1 = clamp(nextWord ? nextWord.t : fillEnd, t0, fillEnd);
         segs.push({ t0, t1, from, to: layout.wordUnits[k] });
         from = layout.wordUnits[k];
@@ -311,7 +361,7 @@ export function buildTimeline(lines, duration) {
       t: line.t,
       end: limit,
       fillEnd,
-      text: String(line.text).trim(),
+      text: line.text,
       chars: layout.chars,
       total: layout.total,
       segs,

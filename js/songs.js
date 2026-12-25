@@ -12,6 +12,8 @@ import { store } from './store.js';
 const SONG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const LRCLIB_TTL = 7 * 24 * 60 * 60 * 1000;
+/** A request that has not answered after this long (ms) counts as failed. */
+const FETCH_TIMEOUT = 8000;
 
 const SITE_DEFAULTS = { name: '작은 무대', wordmark: 'small stage', tagline: '', theme: '' };
 
@@ -54,10 +56,24 @@ function normalizeSong(raw) {
   };
 }
 
+/** Runs a request with an abort signal that fires after the timeout, body included. */
+async function withTimeout(run, timeoutMs = FETCH_TIMEOUT) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    return await run(ctrl ? ctrl.signal : undefined);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Rejects when the file is missing, broken, or does not answer in time. */
 export async function loadRegistry(url = 'data/songs.json') {
-  const res = await fetch(url, { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`songs.json: HTTP ${res.status}`);
-  const raw = await res.json();
+  const raw = await withTimeout(async (signal) => {
+    const res = await fetch(url, { cache: 'no-cache', signal });
+    if (!res.ok) throw new Error(`songs.json: HTTP ${res.status}`);
+    return res.json();
+  });
   const songs = [];
   const seen = new Set();
   for (const entry of Array.isArray(raw && raw.songs) ? raw.songs : []) {
@@ -127,22 +143,31 @@ export function clearDraft(songId) {
 
 /* ---------- lyric sources ---------- */
 
-async function fetchText(url, timeoutMs = 8000) {
-  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+/** Stands for a source that could not be asked, as opposed to one that has nothing (null). */
+const FAILED = Symbol('failed');
+
+/** "Not there" is an answer; "try again later" and server trouble are not. */
+const isTemporary = (status) => status === 408 || status === 429 || status >= 500;
+
+/**
+ * @returns {Promise<{body:string|null, failed:boolean}>} failed means nobody could say whether
+ *   the text exists (timeout, network error, 408, 429, 5xx); a null body without it means absent.
+ */
+async function fetchText(url) {
   try {
-    const res = await fetch(url, { cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined });
-    if (!res.ok) return null;
-    return await res.text();
+    return await withTimeout(async (signal) => {
+      const res = await fetch(url, { cache: 'no-cache', signal });
+      if (!res.ok) return { body: null, failed: isTemporary(res.status) };
+      return { body: await res.text(), failed: false };
+    });
   } catch {
-    return null;
-  } finally {
-    if (timer) clearTimeout(timer);
+    return { body: null, failed: true };
   }
 }
 
 async function fromFile(song) {
-  const body = await fetchText(lyricsPath(song));
+  const { body, failed } = await fetchText(lyricsPath(song));
+  if (failed) return FAILED;
   if (!body) return null;
   const parsed = parseLrc(body);
   return parsed.lines.length ? { source: 'file', ...parsed } : null;
@@ -159,20 +184,22 @@ async function fromLrclib(song) {
   }
   if (kept && Date.now() - (Number(cached.at) || 0) < LRCLIB_TTL) return kept;
 
-  const body = await fetchText(`https://lrclib.net/api/get/${song.lrclib}`);
-  if (body) {
+  const answer = await fetchText(`https://lrclib.net/api/get/${song.lrclib}`);
+  let failed = answer.failed;
+  if (answer.body) {
     try {
-      const data = JSON.parse(body);
-      const parsed = typeof data.syncedLyrics === 'string' ? parseLrc(data.syncedLyrics) : null;
+      const data = JSON.parse(answer.body);
+      const parsed = data && typeof data.syncedLyrics === 'string' ? parseLrc(data.syncedLyrics) : null;
       if (parsed && parsed.lines.length) {
         store.set(key, { at: Date.now(), lrc: data.syncedLyrics });
         return { source: 'lrclib', ...parsed };
       }
     } catch {
-      /* not JSON: treat as unreachable */
+      failed = true; // not JSON: something other than LRCLIB answered, so treat it as unreachable
     }
   }
-  return kept; // an old copy beats nothing when LRCLIB cannot be reached
+  // An old copy beats nothing when LRCLIB cannot be reached.
+  return kept || (failed ? FAILED : null);
 }
 
 function fromDraft(song) {
@@ -182,26 +209,55 @@ function fromDraft(song) {
   return lines.length ? { source: 'draft', meta: {}, lines } : null;
 }
 
+/** The published sources in order: lyrics, null when there are none, FAILED when that could not be found out. */
+async function fromPublished(song) {
+  const file = await fromFile(song);
+  if (file && file !== FAILED) return file;
+  const remote = await fromLrclib(song);
+  if (remote && remote !== FAILED) return remote;
+  return file === FAILED || remote === FAILED ? FAILED : null;
+}
+
+/** "Could not load right now": not the same as a song that has no lyrics yet. */
+const failedLyrics = () => ({ source: null, meta: {}, lines: [], failed: true });
+
 /**
- * @returns {Promise<{source:'file'|'lrclib'|'draft'|null, meta:object, lines:Array}>}
+ * `failed: true` is only there when nothing can be shown and a published source could not be
+ * reached; trying again later may well find lyrics.
+ * @returns {Promise<{source:'file'|'lrclib'|'draft'|null, meta:object, lines:Array, failed?:true}>}
  */
 export async function loadLyrics(song, { preferDraft = false } = {}) {
   if (preferDraft) {
     const draft = fromDraft(song);
     if (draft) return draft;
   }
-  return (await fromFile(song)) || (await fromLrclib(song)) || fromDraft(song) || { source: null, meta: {}, lines: [] };
+  const published = await fromPublished(song);
+  if (published && published !== FAILED) return published;
+  return fromDraft(song) || (published === FAILED ? failedLyrics() : { source: null, meta: {}, lines: [] });
 }
 
-/** Lyrics every visitor sees (the published file, or LRCLIB), ignoring this browser's draft. */
+/**
+ * Lyrics every visitor sees (the published file, or LRCLIB), ignoring this browser's draft.
+ * null means there are none; a result with `failed: true` and no lines means it could not be checked.
+ */
 export async function loadPublishedLyrics(song) {
-  return (await fromFile(song)) || (await fromLrclib(song)) || null;
+  const published = await fromPublished(song);
+  return published === FAILED ? failedLyrics() : published;
 }
 
-/** Does this song have lyrics that every visitor can see? Used for the badge on the song list. */
+/**
+ * Does this song have lyrics that every visitor can see? Used for the badge on the song list,
+ * so it only asks whether the file is there (HEAD, answered from the HTTP cache when possible).
+ * When nobody answers it says yes: "no lyrics yet" should only be shown when that is known.
+ */
 export async function hasPublishedLyrics(song) {
   if (song.lrclib) return true;
-  return Boolean(await fromFile(song));
+  try {
+    const res = await withTimeout((signal) => fetch(lyricsPath(song), { method: 'HEAD', signal }));
+    return res.ok || isTemporary(res.status);
+  } catch {
+    return true;
+  }
 }
 
 /**

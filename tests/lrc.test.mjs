@@ -226,6 +226,130 @@ test('timeline ignores untimed and empty lines and survives duplicates', () => {
     20,
   );
   const sung = items.filter((i) => i.type === 'line');
-  assert.deepEqual(sung.map((i) => i.text), [A, B, C]);
+  // The two lines at 5 s share one row: see the "same timestamp" tests below.
+  assert.deepEqual(sung.map((i) => i.text), [`${A} / ${B}`, C]);
   for (const item of sung) assert.ok(item.fillEnd > item.t);
+});
+
+/** Indices findActive returns while the song plays from 0 to `until`, in 10 ms steps. */
+function everActive(items, until) {
+  const seen = new Set();
+  for (let cs = 0; cs <= until * 100; cs++) seen.add(findActive(items, cs / 100));
+  return seen;
+}
+
+test('lines with the same timestamp become one row that is active and fills', () => {
+  const { lines } = parseLrc(`[00:05.00]${C}\n[00:10.00]${A}\n[00:10.00]${B}\n[00:14.00]${C}`);
+  const items = buildTimeline(lines, 30);
+  const sung = items.filter((i) => i.type === 'line');
+  assert.deepEqual(sung.map((i) => i.text), [C, `${A} / ${B}`, C]);
+  const pair = sung[1];
+  assert.equal(pair.t, 10);
+  assert.equal(pair.chars.map((c) => c.g).join(''), pair.text);
+  assert.equal(items[findActive(items, 12)], pair);
+  assert.ok(pair.fillEnd > 13, 'the pair fills over the room it has, not over a 0.2 s stub');
+  const mid = sungCount(pair, filledUnits(pair, 12));
+  assert.ok(mid > 0 && mid < pair.chars.length);
+});
+
+test('every line item is returned by findActive at some time', () => {
+  const lines = [
+    { t: 12, text: A },
+    { t: 12, text: B }, // same start
+    { t: 16, text: C },
+    { t: 16.03, text: A }, // too close to tell apart
+    { t: 16.04, text: B },
+    { t: 20, text: C },
+    { t: 20, text: C }, // the same row twice
+    { t: 20.3, text: A },
+    { t: 50, text: B },
+    { t: 50, end: 53, text: C },
+    { t: 54, text: A },
+  ];
+  const items = buildTimeline(lines, 70);
+  const seen = everActive(items, 70);
+  items.forEach((item, i) => {
+    if (item.type === 'line') assert.ok(seen.has(i), `item ${i} ("${item.text}" at ${item.t}) is never active`);
+  });
+  const texts = items.filter((i) => i.type === 'line').map((i) => i.text);
+  assert.deepEqual(texts, [`${A} / ${B}`, `${C} / ${A} / ${B}`, C, A, `${B} / ${C}`, A]);
+  // Start times never repeat, and the later end marker of a pair is kept.
+  for (let i = 1; i < items.length; i++) assert.ok(items[i].t > items[i - 1].t);
+  assert.equal(items.find((i) => i.text === `${B} / ${C}`).fillEnd, 53);
+});
+
+test('merged lines keep word times only when both halves have them', () => {
+  const both = parseLrc('[00:10.00]<00:10.00>하나 <00:11.00>둘<00:12.00>\n[00:10.00]<00:10.00>셋 <00:11.50>넷<00:13.00>\n[00:14.00]다섯');
+  const merged = firstLine(both.lines, 30);
+  assert.equal(merged.text, '하나 둘 / 셋 넷');
+  assert.equal(merged.chars.map((c) => c.g).join(''), merged.text);
+  assert.equal(merged.segs.length, 4);
+  assert.equal(merged.fillEnd, 13);
+  near(merged.segs[3].to, merged.total, 'the last word ends the row');
+  near(filledUnits(merged, 10.5), 1.2, 'the first half still follows its own word times');
+  let last = 0;
+  for (let cs = 1000; cs <= 1400; cs++) {
+    const units = filledUnits(merged, cs / 100);
+    assert.ok(units >= last - 1e-9, `the fill never goes back (at ${cs / 100})`);
+    last = units;
+  }
+  near(last, merged.total);
+
+  const mixed = parseLrc(`[00:10.00]<00:10.00>하나 <00:11.00>둘<00:12.00>\n[00:10.00]${C}\n[00:16.00]다섯`);
+  const plain = firstLine(mixed.lines, 30);
+  assert.equal(plain.text, `하나 둘 / ${C}`);
+  assert.equal(plain.segs.length, 1);
+});
+
+test('word times without a closing tag still drive the fill before a long gap', () => {
+  const { lines } = parseLrc('[00:10.00]<00:10.00>하나 <00:13.00>둘 <00:16.00>셋 <00:19.00>넷\n[00:22.00]다섯 여섯 일곱');
+  const items = buildTimeline(lines, 60);
+  const item = items.find((i) => i.type === 'line');
+  assert.deepEqual(item.segs.map((s) => s.t0), [10, 13, 16, 19]);
+  assert.ok(item.fillEnd > 19.2 && item.fillEnd <= 22, `fillEnd ${item.fillEnd}`);
+  // 하나␠ = 2.4 units, 둘␠ = 1.4, 셋␠ = 1.4, 넷 = 1
+  near(filledUnits(item, 16), 3.8, 'the third word starts at 16 s, not sooner');
+  near(filledUnits(item, 17.5), 4.5, 'half of the third word at 17.5 s');
+  near(filledUnits(item, 19), 5.2);
+  assert.ok(sungCount(item, filledUnits(item, 15)) < item.chars.length);
+  // No waiting dots while the line is still being sung.
+  assert.equal(items[findActive(items, 16.5)], item);
+  assert.ok(!items.some((i) => i.type === 'wait' && i.t > 10), 'no break between the two lines');
+});
+
+test('word times without a closing tag: the last word gets its turn before an interlude', () => {
+  const { lines } = parseLrc('[00:10.00]<00:10.00>하나 <00:13.00>둘 <00:16.00>셋 <00:19.00>넷\n[00:40.00]다섯 여섯 일곱');
+  const items = buildTimeline(lines, 60);
+  const item = items.find((i) => i.type === 'line');
+  assert.ok(item.fillEnd > 19.2 && item.fillEnd < 24, `fillEnd ${item.fillEnd}`);
+  const wait = items.find((i) => i.type === 'wait' && i.end === 40);
+  assert.ok(wait && wait.t > item.fillEnd, 'the break starts after the last word');
+});
+
+test('an end marker far after a short line does not stretch the fill', () => {
+  // The marker sits at the end of the break, 30 s after a line that takes a second or two.
+  const { lines } = parseLrc(`[00:05.00]${A}\n[00:10.00]가나다\n[00:40.00]\n[00:41.00]${B}`);
+  assert.equal(lines[1].end, 40);
+  const items = buildTimeline(lines, 60);
+  const short = items.find((i) => i.type === 'line' && i.t === 10);
+  assert.ok(short.fillEnd <= 10 + 16 + 8, 'never more than the cap');
+  assert.ok(short.fillEnd < 22, `fillEnd ${short.fillEnd}`);
+  assert.equal(filledUnits(short, 22), short.total);
+  const wait = items.find((i) => i.type === 'wait' && i.end === 41);
+  assert.ok(wait && wait.t > short.fillEnd && wait.t < 23, 'the dots wait through the rest');
+
+  // The same marker after the last line of the song.
+  const tail = buildTimeline(parseLrc(`[00:05.00]${A}\n[00:10.00]가나다\n[00:40.00]`).lines, 45);
+  assert.ok(tail[tail.length - 1].fillEnd < 22);
+});
+
+test('a held note marked on purpose keeps its end', () => {
+  // 7 s for three syllables: long, but within what a singer does.
+  const item = firstLine([{ t: 10, end: 17, text: '가나다' }, { t: 30, text: B }], 60);
+  assert.equal(item.fillEnd, 17);
+  // With word times the cap counts from the last word, so a long word-timed line is not cut.
+  const { lines } = parseLrc('[00:10.00]<00:10.00>하나 <00:16.00>둘 <00:22.00>셋 <00:28.00>넷<00:31.00>\n[00:50.00]다섯');
+  const timed = firstLine(lines, 60);
+  assert.equal(timed.fillEnd, 31);
+  assert.deepEqual(timed.segs.map((s) => s.t0), [10, 16, 22, 28]);
 });

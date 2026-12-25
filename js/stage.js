@@ -26,14 +26,25 @@ export class Stage {
     this.waitCount = '';
     this.lastTime = 0;
     this.followPausedUntil = 0;
+    this.followDue = false; // the view was left where the user put it and still has to come back
+    this.touching = false; // a finger is on the panel: the view stays put however long it rests
     this.tween = 0;
 
     const pauseFollow = () => {
       this.followPausedUntil = performance.now() + FOLLOW_PAUSE;
+      this.followDue = true;
       cancelAnimationFrame(this.tween);
     };
+    // A finger that rests on the panel sends no more events, so the hold lasts until it lifts.
+    const touch = (event) => {
+      this.touching = Boolean(event && event.touches && event.touches.length);
+      pauseFollow();
+    };
     scroller.addEventListener('wheel', pauseFollow, { passive: true });
+    scroller.addEventListener('touchstart', touch, { passive: true });
     scroller.addEventListener('touchmove', pauseFollow, { passive: true });
+    scroller.addEventListener('touchend', touch, { passive: true });
+    scroller.addEventListener('touchcancel', touch, { passive: true });
     scroller.addEventListener('keydown', (event) => {
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) pauseFollow();
     });
@@ -44,11 +55,16 @@ export class Stage {
       const item = this.items[Number(row.dataset.index)];
       if (!item || item.type !== 'line') return;
       this.followPausedUntil = 0;
+      this.touching = false;
       this.onSeek(item.t);
     });
 
     if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => this.measure()).observe(scroller);
+      // The list too: a new lyric size, a theme or a late font changes the row heights
+      // without changing the panel, and the active line would drift off its resting place.
+      const observer = new ResizeObserver(() => this.measure());
+      observer.observe(scroller);
+      observer.observe(list);
     } else {
       addEventListener('resize', () => this.measure());
     }
@@ -73,9 +89,11 @@ export class Stage {
     this.active = -2;
     this.filled = 0;
     this.waitCount = '';
+    this.followDue = false;
     this.list.replaceChildren();
     cancelAnimationFrame(this.tween);
     this.scroller.scrollTop = 0;
+    this.scroller.classList.add('is-before-start'); // nothing is being sung while lyrics load
   }
 
   /**
@@ -89,6 +107,7 @@ export class Stage {
     this.filled = 0;
     this.waitCount = '';
     this.followPausedUntil = 0;
+    this.followDue = false;
     this.update(this.lastTime, true);
   }
 
@@ -111,19 +130,29 @@ export class Stage {
       }
 
       li.className = 'line';
+      // Screen readers get the line as one piece of text; the per-syllable spans are for the eye.
+      const spoken = document.createElement('span');
+      spoken.className = 'visually-hidden';
+      spoken.textContent = item.text;
+      li.appendChild(spoken);
+      const shown = document.createElement('span');
+      shown.className = 'line__text';
+      shown.setAttribute('aria-hidden', 'true');
+      li.appendChild(shown);
+
       const spans = new Array(item.chars.length).fill(null);
       let wordEl = null;
       let wordIndex = -1;
       item.chars.forEach((char, i) => {
         if (char.space) {
-          li.appendChild(document.createTextNode(' '));
+          shown.appendChild(document.createTextNode(' '));
           wordEl = null;
           return;
         }
         if (!wordEl || char.word !== wordIndex) {
           wordEl = document.createElement('span');
           wordEl.className = 'w';
-          li.appendChild(wordEl);
+          shown.appendChild(wordEl);
           wordIndex = char.word;
         }
         const span = document.createElement('span');
@@ -144,6 +173,7 @@ export class Stage {
     if (!this.nodes.length) return;
     const index = findActive(this.items, time);
     if (index !== this.active || force) this.setActive(index, force);
+    else if (this.followDue && !this.touching && performance.now() >= this.followPausedUntil) this.follow();
     if (index < 0) return;
 
     const item = this.items[index];
@@ -189,14 +219,19 @@ export class Stage {
       node.li.classList.toggle('is-next', i === index + 1);
     });
     if (index >= 0) this.nodes[index].li.classList.add('is-active');
-    this.scroller.classList.toggle('is-before-start', index < 0);
+    // The intro's waiting dots are still "before the start": the singing has not begun.
+    this.scroller.classList.toggle('is-before-start', index < 0 || (index === 0 && this.items[0].type === 'wait'));
     this.follow(immediate);
   }
 
   /** Bring the active line to its resting place, unless the user is browsing. */
   follow(immediate = false) {
     if (!this.nodes.length) return;
-    if (!immediate && performance.now() < this.followPausedUntil) return;
+    if (!immediate && (this.touching || performance.now() < this.followPausedUntil)) {
+      this.followDue = true; // update() brings the view back once the pause is over
+      return;
+    }
+    this.followDue = false;
     const node = this.nodes[this.active];
     const target = node
       ? node.li.offsetTop + node.li.offsetHeight / 2 - this.scroller.clientHeight * ANCHOR

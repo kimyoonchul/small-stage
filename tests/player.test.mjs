@@ -13,9 +13,15 @@ class FakePlayer {
     this.state = -1;
     this.t = 0;
     this.rate = 1;
+    this.dur = 200;
+    this.video = options.videoId || null;
+    this.url = null; // set to make getVideoUrl() answer something else
+    this.destroyed = false;
     this.calls = [];
     fake = this;
-    queueMicrotask(() => this.events.onReady({ target: this }));
+    const ready = () => this.events.onReady({ target: this });
+    if (FakePlayer.readyDelay) setTimeout(ready, FakePlayer.readyDelay);
+    else queueMicrotask(ready);
   }
   emit(code) {
     this.state = code;
@@ -31,7 +37,14 @@ class FakePlayer {
     return this.t;
   }
   getDuration() {
-    return 200;
+    return this.dur;
+  }
+  getVideoUrl() {
+    if (this.url != null) return this.url;
+    return this.video ? `https://www.youtube.com/watch?v=${this.video}` : 'https://www.youtube.com/watch';
+  }
+  destroy() {
+    this.destroyed = true;
   }
   getPlaybackRate() {
     return this.rate;
@@ -41,11 +54,15 @@ class FakePlayer {
   }
   cueVideoById(arg) {
     this.calls.push(['cue', arg]);
+    this.video = arg.videoId;
+    this.url = null;
     this.t = arg.startSeconds || 0;
     this.emit(5);
   }
   loadVideoById(arg) {
     this.calls.push(['load', arg]);
+    this.video = arg.videoId;
+    this.url = null;
     this.t = 0;
     this.emit(-1);
   }
@@ -64,6 +81,8 @@ class FakePlayer {
   }
 }
 
+FakePlayer.readyDelay = 0; // ms before onReady; 0 means at once
+
 globalThis.window = globalThis;
 globalThis.YT = { Player: FakePlayer };
 globalThis.location = { protocol: 'https:', origin: 'https://example.test' };
@@ -80,12 +99,13 @@ function advance(ms, perStep = () => {}) {
 }
 
 async function setup() {
-  const seen = { blocked: [], ad: [], states: [] };
+  const seen = { blocked: [], ad: [], states: [], errors: [] };
   const pending = createPlayer(
     {},
     {
       videoId: 'aaaaaaaaaaa',
       onState: (code) => seen.states.push(code),
+      onError: (code) => seen.errors.push(code),
       onBlocked: (value) => seen.blocked.push(value),
       onAd: (value) => seen.ad.push(value),
     },
@@ -95,9 +115,33 @@ async function setup() {
   return { player, seen };
 }
 
+/** Presses play and lets a pre-roll ad run until the wrapper has noticed it. */
+function startAd(player) {
+  player.play();
+  fake.emit(-1);
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isAd(), true);
+}
+
+/** Presses play and brings the song itself up, `seconds` into it. */
+function startSong(player, seconds = 0) {
+  player.play();
+  fake.emit(-1);
+  fake.emit(3);
+  fake.emit(1);
+  advance(1500, () => {
+    fake.t += 0.1; // past the short hold that follows a start
+  });
+  fake.t = seconds;
+  advance(200);
+}
+
 beforeEach(() => {
   mock.restoreAll();
   mock.timers.reset();
+  FakePlayer.readyDelay = 0;
   now = 1000;
   mock.method(performance, 'now', () => now);
   mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
@@ -174,9 +218,184 @@ test('seeking during an ad leaves the ad alone and lands there when the song sta
   assert.equal(player.time(), 60);
 
   fake.t = 0.1;
+  fake.emit(3); // the usual order when the song takes over
   fake.emit(1);
   assert.deepEqual(fake.did('seek'), [['seek', 60]]);
   assert.ok(Math.abs(player.time() - 60) < 0.5);
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.ok(Math.abs(player.time() - 62) < 0.5, `plays on from there, at ${player.time()}`);
+  fake.emit(3);
+  fake.emit(1);
+  assert.equal(fake.did('seek').length, 1, 'applied once only');
+});
+
+test('a seek made while the song buffers in after an ad replaces the one made during the ad', async () => {
+  const { player } = await setup();
+  startAd(player);
+  player.seek(60);
+  fake.t = 0.1;
+  fake.emit(3);
+  player.seek(20);
+  fake.emit(1);
+  assert.deepEqual(fake.did('seek'), [['seek', 20]]);
+  assert.ok(Math.abs(player.time() - 20) < 0.5);
+});
+
+test('a position asked for during an ad does not survive a new cue or load', async () => {
+  const { player } = await setup();
+  startAd(player);
+  player.seek(60);
+  player.load('bbbbbbbbbbb', 5);
+  fake.t = 5;
+  fake.emit(3);
+  fake.emit(1);
+  assert.equal(fake.did('seek').length, 0);
+  assert.ok(Math.abs(player.time() - 5) < 0.5);
+});
+
+test('an ad paused by the visitor stays an ad and keeps the position asked for', async () => {
+  const { player, seen } = await setup();
+  startAd(player);
+  player.seek(60);
+  fake.emit(2); // the visitor tapped the ad
+  assert.equal(player.isAd(), true);
+  assert.deepEqual(seen.ad, [true]);
+  assert.equal(player.time(), 60);
+
+  fake.t = 0.1;
+  fake.emit(1);
+  assert.deepEqual(seen.ad, [true, false]);
+  assert.deepEqual(fake.did('seek'), [['seek', 60]]);
+});
+
+test('an "ended" report before the song has started is not the end of the song', async () => {
+  const { player, seen } = await setup();
+  startAd(player);
+  fake.emit(0); // the ad is over
+  assert.equal(seen.states.includes(0), false);
+  assert.notEqual(player.state(), PS.ENDED);
+  assert.equal(player.isAd(), true);
+  assert.deepEqual(seen.ad, [true]);
+  assert.equal(player.hasStarted(), false);
+
+  fake.t = 0.1;
+  fake.emit(3);
+  fake.emit(1);
+  assert.equal(player.hasStarted(), true);
+  assert.deepEqual(seen.ad, [true, false]);
+  fake.t = 200;
+  fake.emit(0); // this one is the song
+  assert.equal(seen.states.at(-1), 0);
+  assert.equal(seen.states.filter((code) => code === 0).length, 1);
+});
+
+test('one buffering report before the ad does not count as the song starting', async () => {
+  const { player, seen } = await setup();
+  player.play();
+  fake.emit(3);
+  fake.emit(-1);
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.deepEqual(seen.ad, [true]);
+  assert.equal(player.hasStarted(), false);
+  assert.equal(player.isStarting(), true);
+  assert.equal(player.time(), 0);
+});
+
+test('a seek between pressing play and the song starting keeps the start going', async () => {
+  const { player, seen } = await setup();
+  player.play(); // the player has not answered yet: still cued
+  player.seek(10);
+  assert.equal(fake.did('cue').length, 0);
+  assert.equal(fake.did('seek').length, 0);
+  assert.equal(player.isStarting(), true);
+  assert.equal(player.time(), 10);
+
+  fake.emit(-1);
+  player.seek(25); // answered, nothing playing yet
+  assert.equal(fake.did('cue').length, 0);
+  assert.equal(fake.did('seek').length, 0);
+  assert.equal(player.state(), PS.UNSTARTED);
+  assert.equal(player.time(), 25);
+
+  fake.t = 0.1;
+  fake.emit(3);
+  fake.emit(1);
+  assert.deepEqual(fake.did('seek'), [['seek', 25]]);
+  assert.ok(Math.abs(player.time() - 25) < 0.5);
+  assert.equal(seen.states.at(-1), PS.PLAYING);
+});
+
+test('a lyric line tapped while the start is under way does not load the song again', async () => {
+  const { player } = await setup();
+  player.play();
+  fake.emit(-1);
+  player.playFrom(30);
+  assert.equal(fake.did('load').length, 0);
+  assert.equal(fake.did('cue').length, 0);
+  assert.equal(player.time(), 30);
+  assert.equal(player.isStarting(), true);
+  fake.t = 0.1;
+  fake.emit(1);
+  assert.deepEqual(fake.did('seek'), [['seek', 30]]);
+});
+
+test('a lyric line tapped before the player has answered loads the song at that point', async () => {
+  const { player } = await setup();
+  player.play(); // still cued: there is no ad or start to protect yet
+  player.playFrom(30);
+  assert.deepEqual(fake.did('load').at(-1), ['load', { videoId: 'aaaaaaaaaaa', startSeconds: 30 }]);
+  assert.equal(player.isStarting(), true);
+});
+
+test('isStarting lasts from a request to play until the song starts or the request is dropped', async () => {
+  const { player } = await setup();
+  assert.equal(player.isStarting(), false);
+  assert.equal(player.hasStarted(), false);
+
+  player.play();
+  assert.equal(player.isStarting(), true);
+  player.pause();
+  assert.equal(player.isStarting(), false);
+
+  player.load('bbbbbbbbbbb', 12); // a version switch: unstarted, not "playing" yet
+  assert.equal(player.isPlaying(), false);
+  assert.equal(player.isStarting(), true);
+  fake.emit(3);
+  assert.equal(player.isStarting(), true);
+  fake.emit(1);
+  assert.equal(player.isStarting(), false);
+  assert.equal(player.hasStarted(), true);
+
+  player.cue('aaaaaaaaaaa', 0);
+  assert.equal(player.isStarting(), false);
+  assert.equal(player.hasStarted(), false);
+
+  player.playFrom(8);
+  assert.equal(player.isStarting(), true);
+  player.stop();
+  assert.equal(player.isStarting(), false);
+
+  player.play();
+  fake.emit(-1);
+  fake.emit(2); // paused from inside the video before anything played
+  assert.equal(player.isStarting(), false);
+
+  player.play();
+  fake.events.onError({ data: 150 });
+  assert.equal(player.isStarting(), false);
+});
+
+test('once the request is dropped, a seek only moves the starting point again', async () => {
+  const { player } = await setup();
+  player.play();
+  player.pause(); // changed their mind
+  player.seek(40);
+  assert.deepEqual(fake.did('cue').at(-1), ['cue', { videoId: 'aaaaaaaaaaa', startSeconds: 40 }]);
+  assert.equal(player.isStarting(), false);
 });
 
 test('a start that never begins is reported as blocked, and cleared by a tap on the video', async () => {
@@ -193,6 +412,39 @@ test('a start that never begins is reported as blocked, and cleared by a tap on 
   assert.deepEqual(seen.blocked, [true, false]);
 });
 
+test('once the player has answered the request, a slow start gets four seconds before the hint', async () => {
+  const { player, seen } = await setup();
+  player.play();
+  fake.emit(-1);
+  advance(3500);
+  assert.deepEqual(seen.blocked, []);
+  advance(600);
+  assert.deepEqual(seen.blocked, [true]);
+});
+
+test('an ad that takes three seconds to load is never called blocked', async () => {
+  const { player, seen } = await setup();
+  player.play();
+  fake.emit(-1);
+  advance(3000);
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.deepEqual(seen.blocked, []);
+  assert.deepEqual(seen.ad, [true]);
+  assert.equal(player.isBlocked(), false);
+});
+
+test('a version switch that is slow to start waits four seconds too', async () => {
+  const { player, seen } = await setup();
+  player.load('bbbbbbbbbbb', 0);
+  advance(3500);
+  assert.deepEqual(seen.blocked, []);
+  advance(600);
+  assert.deepEqual(seen.blocked, [true]);
+});
+
+// The request was never answered here (the state is still "cued"), so the short wait applies.
 test('an ad that starts late replaces the blocked hint', async () => {
   const { player, seen } = await setup();
   player.play();
@@ -272,10 +524,17 @@ test('switching to another recording mid-song carries the position over', async 
   player.play();
   fake.t = 0.1;
   fake.emit(1);
+  advance(1500, () => {
+    fake.t += 0.1; // let the short hold after a start run out, or time() is still 0
+  });
   fake.t = 50;
   advance(200);
   const at = player.time();
+  assert.ok(Math.abs(at - 50) < 0.5, `mid-song position ${at}`);
   player.load('bbbbbbbbbbb', at);
+  const loaded = fake.did('load').at(-1)[1];
+  assert.equal(loaded.videoId, 'bbbbbbbbbbb');
+  assert.ok(Math.abs(loaded.startSeconds - at) < 0.01, `loaded at ${loaded.startSeconds}`);
   assert.equal(player.videoId(), 'bbbbbbbbbbb');
   assert.ok(Math.abs(player.time() - at) < 0.01, 'waits at the carried position');
   fake.t = at + 0.05;
@@ -303,4 +562,235 @@ test('stop clears every waiting state', async () => {
   advance(5000);
   assert.deepEqual(seen.blocked, [true, false]);
   assert.equal(PS.CUED, 5);
+});
+
+test('a player that is not ready within 20 seconds is destroyed and stays silent', async () => {
+  FakePlayer.readyDelay = 25000;
+  const seen = { states: [], errors: [], blocked: [], ad: [] };
+  const outcome = createPlayer(
+    {},
+    {
+      videoId: 'aaaaaaaaaaa',
+      onState: (code) => seen.states.push(code),
+      onError: (code) => seen.errors.push(code),
+      onBlocked: (value) => seen.blocked.push(value),
+      onAd: (value) => seen.ad.push(value),
+    },
+  ).then(
+    () => 'ready',
+    (err) => err.message,
+  );
+  await new Promise((resolve) => setImmediate(resolve)); // let createPlayer build the player
+  advance(20000);
+  assert.equal(await outcome, 'youtube-player-timeout');
+  assert.equal(fake.destroyed, true);
+
+  advance(5000); // the iframe wakes up after all, and the visitor taps its own play button
+  fake.emit(-1);
+  advance(3000, () => {
+    fake.t += 0.1;
+  });
+  fake.emit(3);
+  fake.emit(1);
+  fake.emit(0);
+  fake.events.onError({ data: 150 });
+  fake.events.onAutoplayBlocked();
+  assert.deepEqual(seen, { states: [], errors: [], blocked: [], ad: [] });
+});
+
+test('a player that is ready in time is not destroyed when the 20 seconds pass', async () => {
+  const { seen } = await setup();
+  advance(21000);
+  assert.equal(fake.destroyed, false);
+  fake.emit(-1);
+  assert.equal(seen.states.at(-1), -1);
+});
+
+test('after a video error, pressing play raises no tap hint', async () => {
+  const { player, seen } = await setup();
+  assert.equal(player.hasError(), false);
+  fake.events.onError({ data: 150 });
+  assert.deepEqual(seen.errors, [150]);
+  assert.equal(player.hasError(), true);
+
+  player.play();
+  assert.equal(fake.did('play').length, 1, 'the request itself still goes out');
+  advance(6000);
+  fake.events.onAutoplayBlocked();
+  assert.deepEqual(seen.blocked, []);
+  assert.equal(player.isBlocked(), false);
+});
+
+test('a new cue forgets the video error, and the hint works again', async () => {
+  const { player, seen } = await setup();
+  fake.events.onError({ data: 100 });
+  player.cue('bbbbbbbbbbb', 0); // the other version is fine
+  assert.equal(player.hasError(), false);
+  player.play();
+  advance(3000);
+  assert.deepEqual(seen.blocked, [true]);
+});
+
+test('a video that plays after an error is no longer in error', async () => {
+  const { player } = await setup();
+  fake.events.onError({ data: 5 });
+  player.play();
+  fake.emit(3);
+  assert.equal(player.hasError(), true);
+  fake.emit(1);
+  assert.equal(player.hasError(), false);
+});
+
+test('a video error takes down a tap hint that was already showing', async () => {
+  const { player, seen } = await setup();
+  player.play();
+  advance(3000);
+  assert.deepEqual(seen.blocked, [true]);
+  fake.events.onError({ data: 150 });
+  assert.deepEqual(seen.blocked, [true, false]);
+});
+
+test('the length is not reported until the song itself has started', async () => {
+  const { player } = await setup();
+  assert.equal(player.duration(), 0);
+  player.play();
+  fake.emit(-1);
+  fake.dur = 15; // the ad's own length
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isAd(), true);
+  assert.equal(player.duration(), 0);
+
+  fake.dur = 200;
+  fake.emit(3);
+  assert.equal(player.duration(), 0);
+  fake.emit(1);
+  assert.equal(player.duration(), 200);
+  fake.emit(0);
+  assert.equal(player.duration(), 200, 'still known after the end');
+  player.cue('bbbbbbbbbbb', 0);
+  assert.equal(player.duration(), 0);
+});
+
+test('another video started inside the embed is replaced by the song and never counts as it', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 199);
+  fake.emit(0);
+  assert.equal(seen.states.at(-1), 0);
+  const playsBefore = seen.states.filter((code) => code === 1).length;
+
+  // The visitor picks a suggestion from YouTube's end screen.
+  fake.url = 'https://www.youtube.com/watch?v=zzzzzzzzzzz';
+  fake.t = 0;
+  fake.emit(-1);
+  fake.emit(3);
+  fake.emit(1);
+  assert.deepEqual(fake.did('cue').at(-1), ['cue', { videoId: 'aaaaaaaaaaa', startSeconds: 0 }]);
+  assert.equal(seen.states.filter((code) => code === 1).length, playsBefore, 'its PLAYING is not passed on');
+  assert.equal(seen.states.at(-1), 5);
+  assert.equal(player.state(), PS.CUED);
+  assert.equal(player.videoId(), 'aaaaaaaaaaa');
+  assert.equal(player.hasStarted(), false);
+  assert.equal(player.isPlaying(), false);
+  assert.equal(player.time(), 0);
+
+  fake.emit(0); // a stray end report from the video that was put away
+  assert.equal(seen.states.filter((code) => code === 0).length, 1, 'only the song ended');
+});
+
+test('the other video is caught mid-song too, with the id anywhere in the address', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 40);
+  fake.emit(2);
+  fake.url = 'https://www.youtube.com/watch?feature=player_embedded&v=zz-zz_zzzzz';
+  fake.emit(1);
+  assert.deepEqual(fake.did('cue').at(-1), ['cue', { videoId: 'aaaaaaaaaaa', startSeconds: 0 }]);
+  assert.equal(seen.states.at(-1), 5);
+});
+
+test("the song's own video, or an address that cannot be read, changes nothing", async () => {
+  const { player, seen } = await setup();
+  startSong(player, 40);
+  const cues = fake.did('cue').length;
+  for (const url of [
+    'https://www.youtube.com/watch?v=aaaaaaaaaaa',
+    'https://www.youtube.com/watch?t=3&v=aaaaaaaaaaa&feature=x',
+    'https://www.youtube.com/watch',
+    'https://www.youtube.com/watch?v=short',
+    'https://www.youtube.com/watch?v=zzzzzzzzzzzzzzzz', // not an 11-character id
+    '',
+    undefined,
+  ]) {
+    fake.emit(2);
+    fake.url = url === undefined ? null : url;
+    if (url === undefined) fake.getVideoUrl = undefined; // an API without the method
+    fake.emit(1);
+    assert.equal(seen.states.at(-1), 1, `passed on for ${url}`);
+  }
+  assert.equal(fake.did('cue').length, cues);
+  assert.equal(player.hasStarted(), true);
+});
+
+test('just after a version switch, a report still naming the old video is not another video', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 40);
+  player.load('bbbbbbbbbbb', 40);
+  fake.url = 'https://www.youtube.com/watch?v=aaaaaaaaaaa'; // the address has not caught up yet
+  fake.t = 40;
+  fake.emit(3);
+  fake.emit(1);
+  assert.equal(fake.did('cue').length, 0);
+  assert.equal(seen.states.at(-1), 1);
+  assert.equal(player.hasStarted(), true);
+
+  // The address catches up. Long after that, the old video playing again is somebody
+  // picking it inside the embed.
+  fake.url = null;
+  fake.emit(2);
+  fake.emit(1);
+  advance(6000, () => {
+    fake.t += 0.1;
+  });
+  fake.url = 'https://www.youtube.com/watch?v=aaaaaaaaaaa';
+  fake.emit(2);
+  fake.emit(1);
+  assert.deepEqual(fake.did('cue').at(-1), ['cue', { videoId: 'bbbbbbbbbbb', startSeconds: 0 }]);
+});
+
+test('a song the player only ever names by another id is left to play', async () => {
+  const { player, seen } = await setup();
+  // YouTube serves this song under a different id from the start: nothing ever names ours.
+  fake.url = 'https://www.youtube.com/watch?v=ccccccccccc';
+  player.play();
+  fake.emit(-1);
+  fake.emit(3);
+  fake.emit(1);
+  advance(1500, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.hasStarted(), true);
+  assert.equal(seen.states.at(-1), 1);
+  fake.emit(2);
+  fake.emit(1);
+  advance(6000, () => {
+    fake.t += 0.1;
+  });
+  fake.emit(3);
+  fake.emit(1);
+  assert.equal(fake.did('cue').length, 0, 'never put back: that would loop for ever');
+  assert.equal(player.isPlaying(), true);
+
+  // The same holds after a version switch to a video that is also served under another id.
+  player.load('bbbbbbbbbbb', 10);
+  fake.url = 'https://www.youtube.com/watch?v=ddddddddddd';
+  fake.emit(3);
+  fake.emit(1);
+  advance(6000, () => {
+    fake.t += 0.1;
+  });
+  fake.emit(2);
+  fake.emit(1);
+  assert.equal(fake.did('cue').length, 0);
+  assert.equal(seen.states.at(-1), 1);
 });

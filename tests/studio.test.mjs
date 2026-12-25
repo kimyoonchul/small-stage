@@ -1,0 +1,1176 @@
+// The sync studio against a small stand-in for the DOM, a scripted player and a clock the tests move.
+// Every lyric line in this file is a made-up placeholder.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+
+import * as studioModule from '../js/studio.js';
+import { store } from '../js/store.js';
+import { loadDraft, saveDraft } from '../js/songs.js';
+import { parseLrc } from '../js/lrc.js';
+import { PS } from '../js/player.js';
+
+const { Studio, reconcile } = studioModule;
+
+/* ---------- a stand-in DOM: just what js/studio.js and js/ui.js touch ---------- */
+
+class FakeClassList {
+  constructor() {
+    this.names = new Set();
+  }
+  add(...names) {
+    for (const name of names) this.names.add(name);
+  }
+  remove(...names) {
+    for (const name of names) this.names.delete(name);
+  }
+  toggle(name, force) {
+    const on = force === undefined ? !this.names.has(name) : Boolean(force);
+    if (on) this.names.add(name);
+    else this.names.delete(name);
+    return on;
+  }
+  contains(name) {
+    return this.names.has(name);
+  }
+}
+
+const camel = (name) => name.replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+
+/** Split "a, b:not(c, d)" on the commas that are not inside brackets. */
+function splitSelectors(list) {
+  const parts = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '(') depth += 1;
+    else if (list[i] === ')') depth -= 1;
+    else if (list[i] === ',' && depth === 0) {
+      parts.push(list.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(list.slice(from));
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+function matchesOne(node, selector) {
+  let rest = selector.trim();
+  const tag = /^[a-z0-9]*/i.exec(rest)[0];
+  if (tag && node.tagName !== tag.toUpperCase()) return false;
+  rest = rest.slice(tag.length);
+  while (rest) {
+    let m;
+    if ((m = /^\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]/.exec(rest))) {
+      let have = node.attrs[m[1]];
+      if (have === undefined && m[1].startsWith('data-')) have = node.dataset[camel(m[1].slice(5))];
+      if (have === undefined) return false;
+      if (m[2] !== undefined && have !== m[2]) return false;
+    } else if ((m = /^:not\(([^()]*)\)/.exec(rest))) {
+      if (splitSelectors(m[1]).some((inner) => matchesOne(node, inner))) return false;
+    } else if ((m = /^\.([\w-]+)/.exec(rest))) {
+      if (!node.classList.contains(m[1])) return false;
+    } else if ((m = /^#([\w-]+)/.exec(rest))) {
+      if (node.id !== m[1]) return false;
+    } else {
+      throw new Error(`stand-in DOM: selector not supported: ${selector}`);
+    }
+    rest = rest.slice(m[0].length);
+  }
+  return true;
+}
+
+class FakeEl {
+  constructor(tag = 'div') {
+    this.tagName = String(tag).toUpperCase();
+    this.id = '';
+    this.children = [];
+    this.parent = null;
+    this.dataset = {};
+    this.attrs = {};
+    this.classList = new FakeClassList();
+    this.listeners = {};
+    this.text = '';
+    this.said = []; // every text this node was given, oldest first
+    this.value = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.isFragment = false;
+    this.offsetTop = 0;
+    this.offsetHeight = 40;
+    this.clientHeight = 200;
+    this.scrollHeight = 1000;
+  }
+  get textContent() {
+    return this.text;
+  }
+  set textContent(value) {
+    this.text = String(value);
+    this.said.push(this.text);
+  }
+  set className(value) {
+    this.classList = new FakeClassList();
+    this.classList.add(...String(value).split(/\s+/).filter(Boolean));
+  }
+  addEventListener(type, fn) {
+    (this.listeners[type] ||= []).push(fn);
+  }
+  /** Dispatch an event here and let it bubble. */
+  fire(type, props = {}) {
+    const event = {
+      type,
+      target: this,
+      button: 0,
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      ...props,
+    };
+    for (let node = this; node; node = node.parent) for (const fn of node.listeners[type] || []) fn(event);
+    return event;
+  }
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
+    if (name.startsWith('data-')) this.dataset[camel(name.slice(5))] = String(value);
+  }
+  removeAttribute(name) {
+    delete this.attrs[name];
+  }
+  getAttribute(name) {
+    return this.attrs[name] ?? null;
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (typeof node === 'string') {
+        this.text += node;
+      } else if (node.isFragment) {
+        for (const child of node.children) {
+          child.parent = this;
+          this.children.push(child);
+        }
+        node.children = [];
+      } else {
+        node.parent = this;
+        this.children.push(node);
+      }
+    }
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    this.append(...nodes);
+  }
+  before(node) {
+    const siblings = this.parent.children;
+    siblings.splice(siblings.indexOf(this), 0, node);
+    node.parent = this.parent;
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+    this.parent = null;
+  }
+  matches(selector) {
+    return splitSelectors(selector).some((one) => matchesOne(this, one));
+  }
+  closest(selector) {
+    for (let node = this; node; node = node.parent) if (node.matches(selector)) return node;
+    return null;
+  }
+  scrollTo() {}
+  select() {}
+  click() {
+    this.fire('click');
+  }
+}
+
+function makeStorage(mode, data) {
+  const refuse = () => {
+    const err = new Error('The quota has been exceeded.');
+    err.name = 'QuotaExceededError';
+    throw err;
+  };
+  const working = {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => void data.set(key, String(value)),
+    removeItem: (key) => void data.delete(key),
+  };
+  if (mode === 'readonly') return { ...working, setItem: refuse }; // reads work, writes throw
+  if (mode === 'dead') return { getItem: refuse, setItem: refuse, removeItem: refuse };
+  return working;
+}
+
+const BUTTONS = [
+  'studioToSync',
+  'syncToSave',
+  'tapBtn',
+  'tapUndo',
+  'tapBreak',
+  'tapSpeed',
+  'shiftEarlier',
+  'shiftLater',
+  'savePreview',
+  'saveFile',
+  'saveCopy',
+  'saveReset',
+];
+
+function installDom({ storage = 'ok', data = new Map() } = {}) {
+  const root = new FakeEl('section');
+  root.id = 'studioPanel';
+  const ids = new Map();
+  const add = (id, tag, parent = root) => {
+    const node = new FakeEl(tag);
+    node.id = id;
+    parent.append(node);
+    ids.set(id, node);
+    return node;
+  };
+  const tabs = ['write', 'sync', 'save'].map((step) => {
+    const tab = new FakeEl('button');
+    tab.dataset.stepTab = step;
+    root.append(tab);
+    return tab;
+  });
+  const panes = ['write', 'sync', 'save'].map((step) => {
+    const pane = new FakeEl('div');
+    pane.dataset.step = step;
+    root.append(pane);
+    return pane;
+  });
+  add('studioText', 'textarea', panes[0]);
+  add('studioCount', 'span', panes[0]);
+  add('syncList', 'ol', panes[1]);
+  add('tapNext', 'span', panes[1]);
+  add('saveSummary', 'p', panes[2]);
+  add('savePath', 'code', panes[2]);
+  for (const id of BUTTONS) add(id, 'button', /^(save|shift)/.test(id) ? panes[2] : panes[1]);
+  add('tapLabel', 'span', ids.get('tapBtn'));
+  // The classes index.html gives the two ways out of the save step.
+  ids.get('saveFile').className = 'btn';
+  ids.get('saveCopy').className = 'btn btn--ghost';
+  ids.get('saveReset').textContent = '이 곡의 초안 지우기';
+
+  root.querySelector = (selector) => {
+    const node = selector.startsWith('#') ? ids.get(selector.slice(1)) : null;
+    if (!node) throw new Error(`stand-in DOM: querySelector ${selector}`);
+    return node;
+  };
+  root.querySelectorAll = (selector) => {
+    if (selector === '[data-step-tab]') return tabs;
+    if (selector === '[data-step]') return panes;
+    throw new Error(`stand-in DOM: querySelectorAll ${selector}`);
+  };
+
+  const body = new FakeEl('body');
+  const toastNode = new FakeEl('div');
+  toastNode.id = 'toast';
+  globalThis.document = {
+    body,
+    createElement: (tag) => new FakeEl(tag),
+    createDocumentFragment: () => {
+      const fragment = new FakeEl('#fragment');
+      fragment.isFragment = true;
+      return fragment;
+    },
+    querySelector: (selector) => (selector === '#toast' ? toastNode : null),
+    querySelectorAll: () => [],
+    execCommand: () => false,
+  };
+  globalThis.window = {};
+  globalThis.localStorage = makeStorage(storage, data);
+
+  return { root, tabs, panes, body, toastNode, data, byId: (id) => ids.get(id) };
+}
+
+/* ---------- a clock the tests move: performance.now() and timers ---------- */
+
+const realTimers = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+const realPerformance = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+after(() => {
+  globalThis.setTimeout = realTimers.setTimeout;
+  globalThis.clearTimeout = realTimers.clearTimeout;
+  if (realPerformance) Object.defineProperty(globalThis, 'performance', realPerformance);
+});
+
+function installClock(start = 600_000) {
+  const clock = {
+    now: start,
+    timers: new Map(),
+    seq: 0,
+    /** Let time pass, running the timers that come due on the way. */
+    advance(ms) {
+      const until = this.now + ms;
+      for (;;) {
+        let next = null;
+        for (const timer of this.timers.values()) if (timer.at <= until && (!next || timer.at < next.at)) next = timer;
+        if (!next) break;
+        this.timers.delete(next.id);
+        this.now = Math.max(this.now, next.at);
+        next.fn();
+      }
+      this.now = until;
+    },
+  };
+  Object.defineProperty(globalThis, 'performance', { value: { now: () => clock.now }, configurable: true, writable: true });
+  globalThis.setTimeout = (fn, ms = 0) => {
+    const id = ++clock.seq;
+    clock.timers.set(id, { id, fn, at: clock.now + ms });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => void clock.timers.delete(id);
+  return clock;
+}
+
+/* ---------- a scripted player ---------- */
+
+function fakePlayer() {
+  return {
+    t: 0,
+    code: PS.CUED,
+    speed: 1,
+    seeks: [],
+    starts: [],
+    plays: 0,
+    state() {
+      return this.code;
+    },
+    isPlaying() {
+      return this.code === PS.PLAYING || this.code === PS.BUFFERING;
+    },
+    play() {
+      this.plays += 1;
+      this.code = PS.BUFFERING; // sound comes a moment later
+    },
+    time() {
+      return this.t;
+    },
+    seek(seconds) {
+      this.t = seconds;
+      this.seeks.push(seconds);
+    },
+    playFrom(seconds) {
+      this.t = seconds;
+      this.code = PS.PLAYING;
+      this.starts.push(seconds);
+    },
+    rate() {
+      return this.speed;
+    },
+    setRate(rate) {
+      this.speed = rate;
+    },
+  };
+}
+
+/* ---------- helpers ---------- */
+
+let songCount = 0;
+const newSong = (extra = {}) => ({
+  id: `song-${++songCount}`,
+  title: 'Placeholder',
+  artist: 'Nobody',
+  album: '',
+  duration: 200,
+  offset: 0,
+  ...extra,
+});
+const rowsOfText = (n) => Array.from({ length: n }, (_, i) => `made-up row ${i}`);
+
+const bodyKey = (key) => ({ key, code: key === ' ' ? 'Space' : key, repeat: false, target: globalThis.document.body });
+const times = (studio) => studio.lines.map((l) => l.t);
+const timedCount = (lines) => lines.filter((l) => l.t != null).length;
+const lastToast = (dom) => dom.toastNode.said[dom.toastNode.said.length - 1];
+const typeText = (dom, text) => {
+  const area = dom.byId('studioText');
+  area.value = text;
+  area.fire('input');
+};
+const published = (lrc) => ({ source: 'file', ...parseLrc(lrc) });
+
+/**
+ * A studio with a song open. With `texts`, they are typed in and the sync step is entered;
+ * `timed` of them are then tapped at 10 s, 15 s, 20 s and so on.
+ */
+function fresh(options = {}) {
+  const { storage = 'ok', data, song = newSong(), texts = rowsOfText(10), pub = null, inApp, clockStart } = options;
+  const { timed = texts.length } = options;
+  const dom = installDom({ storage, data });
+  const clock = installClock(clockStart);
+  const player = fakePlayer();
+  const previews = [];
+  const onPreview = (s, from) => previews.push({ id: s.id, from });
+  const studio = new Studio({ root: dom.root, getPlayer: () => player, onPreview, inApp });
+  studio.open(song, pub);
+  if (texts.length) {
+    typeText(dom, texts.join('\n'));
+    studio.setStep('sync');
+    player.code = PS.PLAYING;
+    for (let i = 0; i < timed; i++) {
+      player.t = 10 + i * 5;
+      clock.advance(5000);
+      studio.tap();
+    }
+  }
+  return { dom, clock, player, studio, song, previews };
+}
+
+/** A second Studio over the same storage: what a reload gives. */
+function reopen(env, pub = null) {
+  const dom = installDom({ data: env.dom.data });
+  const clock = installClock();
+  const player = fakePlayer();
+  const studio = new Studio({ root: dom.root, getPlayer: () => player, onPreview: () => {} });
+  studio.open(env.song, pub);
+  return { ...env, dom, clock, player, studio };
+}
+
+test('the stand-in DOM reads the selectors js/ui.js may use for typing targets', () => {
+  const range = new FakeEl('input');
+  range.setAttribute('type', 'range');
+  const field = new FakeEl('input');
+  const selector = 'input:not([type=range]):not([type="button"], [type=checkbox]), textarea, [contenteditable=""]';
+  assert.equal(range.closest(selector), null);
+  assert.equal(field.closest(selector), field);
+  assert.equal(new FakeEl('textarea').closest(selector) !== null, true);
+});
+
+/* ---------- store: the in-memory fallback (studio-6, flows-14) ---------- */
+
+test('store: a write that storage refuses is kept for the life of the page', () => {
+  const data = new Map([['smallstage:kept-1', JSON.stringify('an older value')]]);
+  globalThis.localStorage = makeStorage('readonly', data);
+  assert.equal(store.set('kept-1', { n: 1 }), false, 'the caller is still told the write did not reach storage');
+  assert.deepEqual(store.get('kept-1'), { n: 1 }, 'the refused write wins over what storage still holds');
+  assert.notEqual(store.get('kept-1'), store.get('kept-1'), 'each read is a fresh copy, as from real storage');
+  store.remove('kept-1');
+  assert.equal(store.get('kept-1', 'gone'), 'gone');
+
+  // Storage comes back (quota freed): a write that succeeds replaces the copy in memory.
+  assert.equal(store.set('kept-2', 'in memory'), false);
+  globalThis.localStorage = makeStorage('ok', data);
+  assert.equal(store.set('kept-2', 'stored'), true);
+  assert.equal(data.get('smallstage:kept-2'), JSON.stringify('stored'));
+  assert.equal(store.get('kept-2'), 'stored');
+});
+
+test('store: works when every storage call throws', () => {
+  globalThis.localStorage = makeStorage('dead', new Map());
+  assert.equal(store.get('dead-1', 'fallback'), 'fallback');
+  assert.equal(store.set('dead-1', [1, 2]), false);
+  assert.deepEqual(store.get('dead-1'), [1, 2]);
+  store.remove('dead-1');
+  assert.equal(store.get('dead-1'), null);
+});
+
+/* ---------- studio-2: reconcile ---------- */
+
+const timedLines = (texts) => texts.map((text, i) => ({ text, t: 10 + i * 5, end: null }));
+const pairs = (lines) => lines.map((l) => [l.text, l.t]);
+
+test('studio-2: a line removed and another added elsewhere do not shift the times between them', () => {
+  const old = timedLines(['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.deepEqual(pairs(reconcile(old, ['a', 'c', 'd', 'e', 'x', 'f'])), [
+    ['a', 10],
+    ['c', 20],
+    ['d', 25],
+    ['e', 30],
+    ['x', null],
+    ['f', 35],
+  ]);
+});
+
+test('studio-2: a repeated line added earlier does not take the time of its later twin', () => {
+  const old = timedLines(['v1', 'v2', 'v3', 'v4', 'hook', 'v5', 'v6']);
+  assert.deepEqual(pairs(reconcile(old, ['v1', 'hook', 'v2', 'v3', 'v4', 'hook', 'v5', 'v6'])), [
+    ['v1', 10],
+    ['hook', null],
+    ['v2', 15],
+    ['v3', 20],
+    ['v4', 25],
+    ['hook', 30],
+    ['v5', 35],
+    ['v6', 40],
+  ]);
+});
+
+test('studio-2: a reworded stretch keeps its times only when it has as many lines as before', () => {
+  const old = [
+    { text: 'a', t: 10, end: 12 },
+    { text: 'b', t: 15, end: null },
+    { text: 'c', t: 20, end: null },
+    { text: 'd', t: 25, end: null },
+  ];
+  // One line fixed: same place, same time (and its end marker).
+  assert.deepEqual(reconcile(old, ['a!', 'b', 'c', 'd'])[0], { text: 'a!', t: 10, end: 12 });
+  assert.deepEqual(pairs(reconcile(old, ['a', 'b fixed', 'c fixed', 'd'])), [
+    ['a', 10],
+    ['b fixed', 15],
+    ['c fixed', 20],
+    ['d', 25],
+  ]);
+  // Two lines became three: no telling which is which.
+  assert.deepEqual(pairs(reconcile(old, ['a', 'b one', 'b two', 'c two', 'd'])), [
+    ['a', 10],
+    ['b one', null],
+    ['b two', null],
+    ['c two', null],
+    ['d', 25],
+  ]);
+  assert.deepEqual(reconcile([], ['a']), [{ text: 'a', t: null, end: null }]);
+  assert.deepEqual(reconcile(old, []), []);
+});
+
+test('studio-2: through the editor, a line inserted in step 1 leaves the next tap usable', () => {
+  const env = fresh({ texts: ['v1', 'v2', 'v3', 'v4', 'hook', 'v5', 'v6'] });
+  env.studio.setStep('write');
+  typeText(env.dom, ['v1', 'hook', 'v2', 'v3', 'v4', 'hook', 'v5', 'v6'].join('\n'));
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, null, 15, 20, 25, 30, 35, 40]);
+  assert.equal(env.studio.cursor, 1);
+  env.studio.pick(1);
+  env.player.t = 12.5;
+  env.studio.tap();
+  assert.deepEqual(times(env.studio), [10, 12.5, 15, 20, 25, 30, 35, 40]);
+});
+
+/* ---------- studio-1: undo ---------- */
+
+test('studio-1: a tap long after picking a row says what it un-timed, and undo brings every line back', () => {
+  const env = fresh();
+  const before = times(env.studio);
+  env.studio.pick(3);
+  env.player.t = 52;
+  assert.equal(env.studio.handleKey(bodyKey(' ')), true);
+  assert.equal(timedCount(env.studio.lines), 5, 'the picked line moved and five later lines lost their time');
+  assert.match(lastToast(env.dom), /5줄/);
+  assert.match(lastToast(env.dom), /되돌리기/);
+
+  assert.equal(env.studio.handleKey(bodyKey('Backspace')), true);
+  assert.deepEqual(times(env.studio), before);
+  assert.equal(env.studio.cursor, 3);
+  assert.deepEqual(loadDraft(env.song.id).lines.map((l) => l.t), before, 'the saved draft is whole again too');
+  assert.equal(env.player.seeks.at(-1), 19, 'and the player is rewound to just before the line above');
+});
+
+test('studio-1: pick a row, listen, tap much later, undo restores every line', () => {
+  const env = fresh({ timed: 8 }); // two lines still to do, so the cursor stays where it was put
+  const before = times(env.studio);
+  env.studio.pick(3);
+  env.studio.rows[3].li.children[1].children[0].fire('click'); // 듣기
+  assert.deepEqual(env.player.starts, [23]);
+  env.player.t = 52;
+  env.studio.handleKey(bodyKey(' '));
+  assert.deepEqual(times(env.studio), [10, 15, 20, 52, null, null, null, null, null, null]);
+  env.studio.handleKey(bodyKey('Backspace'));
+  assert.deepEqual(times(env.studio), before);
+});
+
+test('studio-1: listening with every line timed does not leave the tap armed on that row', () => {
+  const env = fresh();
+  const before = times(env.studio);
+  env.studio.pick(3);
+  env.studio.listen(3);
+  assert.equal(env.studio.cursor, env.studio.lines.length);
+  assert.ok(env.studio.rows[3].li.classList.contains('is-cursor'), 'the row keeps its listen and nudge tools');
+  assert.ok(!env.dom.byId('tapBtn').classList.contains('is-armed'));
+  env.player.t = 52;
+  env.studio.handleKey(bodyKey(' '));
+  assert.deepEqual(times(env.studio), before, 'a stray Space re-times nothing');
+  assert.equal(env.studio.step, 'save');
+
+  env.studio.setStep('sync');
+  env.studio.rows[3].li.children[1].children[2].fire('click'); // +0.1
+  assert.equal(env.studio.lines[3].t, 25.1);
+});
+
+test('studio-1: undo takes back nudges, breaks and whole-song shifts, and never a line it did not touch', () => {
+  const env = fresh({ timed: 0 });
+  // Nothing done yet in this visit: nothing to take back.
+  env.studio.undo();
+  assert.match(lastToast(env.dom), /되돌릴 작업이 없어요/);
+
+  for (const t of [10, 15, 20]) {
+    env.player.t = t;
+    env.studio.tap();
+  }
+  env.studio.nudge(1, 1);
+  env.player.t = 23;
+  env.studio.markBreak();
+  env.studio.shiftAll(0.1);
+  assert.deepEqual(env.studio.lines.slice(0, 3), [
+    { text: 'made-up row 0', t: 10.1, end: null },
+    { text: 'made-up row 1', t: 15.2, end: null },
+    { text: 'made-up row 2', t: 20.1, end: 23.1 },
+  ]);
+  const seeks = env.player.seeks.length;
+  env.studio.undo(); // the shift
+  assert.equal(env.studio.lines[2].end, 23);
+  env.studio.undo(); // the break
+  assert.equal(env.studio.lines[2].end, null);
+  env.studio.undo(); // the nudge
+  assert.equal(env.studio.lines[1].t, 15);
+  assert.equal(env.player.seeks.length, seeks, 'only taking back a tap rewinds the song');
+  env.studio.undo(); // the third tap
+  assert.deepEqual(times(env.studio).slice(0, 3), [10, 15, null]);
+  assert.equal(env.studio.cursor, 2);
+  assert.equal(env.player.seeks.at(-1), 14);
+
+  // After a reload the history is gone: picking a row and pressing undo must not erase the row above.
+  const again = reopen(env);
+  again.studio.pick(1);
+  again.studio.undo();
+  assert.deepEqual(times(again.studio).slice(0, 3), [10, 15, null]);
+});
+
+test('studio-1: the undo stack is capped', () => {
+  const env = fresh({ texts: rowsOfText(2), timed: 2 });
+  for (let i = 0; i < 130; i++) env.studio.nudge(1, i % 2 ? -1 : 1);
+  assert.equal(env.studio.history.length, 100);
+});
+
+/* ---------- studio-3, studio-11, buffering: the tap button ---------- */
+
+test('studio-3: a long press on the tap button times one line', () => {
+  for (const held of [750, 5000]) {
+    const env = fresh({ timed: 0 });
+    const button = env.dom.byId('tapBtn');
+    env.player.t = 12;
+    button.fire('pointerdown');
+    env.clock.advance(held);
+    env.player.t = 12 + held / 1000;
+    button.fire('click');
+    assert.deepEqual(times(env.studio).slice(0, 2), [12, null], `held ${held} ms`);
+    assert.equal(env.studio.cursor, 1);
+
+    // A click with no press before it (a screen reader's activation) still works.
+    env.player.t = 30;
+    env.clock.advance(1000);
+    button.fire('click');
+    assert.equal(env.studio.lines[1].t, 30);
+  }
+});
+
+test('studio-11: the press only times; starting the music and going to the save step wait for the click', () => {
+  const env = fresh({ timed: 0 });
+  const button = env.dom.byId('tapBtn');
+  env.player.code = PS.PAUSED;
+  button.fire('pointerdown');
+  assert.equal(env.player.plays, 0, 'a touch that is still down has not started anything');
+  button.fire('click');
+  assert.equal(env.player.plays, 1);
+
+  const done = fresh();
+  const doneButton = done.dom.byId('tapBtn');
+  doneButton.fire('pointerdown');
+  assert.equal(done.studio.step, 'sync', 'the pane under the finger does not change while it is down');
+  doneButton.fire('click');
+  assert.equal(done.studio.step, 'save');
+});
+
+test('studio-11: a press that turns into a scroll gives its line back', () => {
+  const env = fresh({ timed: 2 });
+  const button = env.dom.byId('tapBtn');
+  env.player.t = 21;
+  button.fire('pointerdown');
+  assert.equal(env.studio.lines[2].t, 21);
+  button.fire('pointercancel');
+  assert.deepEqual(times(env.studio).slice(0, 3), [10, 15, null]);
+  assert.equal(env.studio.cursor, 2);
+  assert.equal(env.studio.history.length, 2, 'the cancelled tap leaves nothing to undo');
+  assert.equal(loadDraft(env.song.id).lines[2].t, null);
+
+  // The next real tap is unaffected.
+  env.player.t = 22;
+  button.fire('pointerdown');
+  button.fire('click');
+  assert.equal(env.studio.lines[2].t, 22);
+  assert.equal(env.studio.cursor, 3);
+});
+
+test('a press while the player is still buffering times nothing', () => {
+  const env = fresh({ timed: 0 });
+  const button = env.dom.byId('tapBtn');
+  env.player.code = PS.PAUSED;
+  env.player.t = 0;
+  button.fire('pointerdown');
+  button.fire('click'); // starts the music: buffering
+  assert.equal(env.player.code, PS.BUFFERING);
+  env.studio.onPlayerState();
+  assert.notEqual(env.dom.byId('tapLabel').textContent, '탭');
+  button.fire('pointerdown');
+  button.fire('click');
+  env.clock.advance(1000);
+  env.studio.handleKey(bodyKey(' '));
+  assert.deepEqual(times(env.studio), new Array(10).fill(null));
+  assert.equal(env.player.plays, 1);
+
+  env.player.code = PS.PLAYING;
+  env.player.t = 8;
+  env.studio.onPlayerState();
+  assert.equal(env.dom.byId('tapLabel').textContent, '탭');
+  button.fire('pointerdown');
+  button.fire('click');
+  assert.equal(env.studio.lines[0].t, 8);
+});
+
+/* ---------- studio-5: breaks ---------- */
+
+test('studio-5: 쉬는 구간 ends the line being played, wherever the cursor is', () => {
+  const all = fresh();
+  all.player.t = 28;
+  all.studio.markBreak();
+  assert.equal(all.studio.lines[3].end, 28, 'every line timed: the line at 25 s is the one playing at 28 s');
+  assert.equal(lastToast(all.dom), '여기부터 쉬는 구간으로 표시했어요.');
+  assert.match(all.studio.exportText(), /\[00:25\.00\]made-up row 3\n\[00:28\.00\]\n/);
+
+  const parked = fresh();
+  parked.studio.pick(3);
+  parked.player.t = 41;
+  parked.studio.markBreak();
+  assert.equal(parked.studio.lines[2].end, null, 'not the line above the cursor');
+  assert.equal(parked.studio.lines[6].end, 41);
+
+  const early = fresh();
+  early.player.t = 30.1; // a line began at 30 s
+  early.studio.markBreak();
+  assert.equal(lastToast(early.dom), '줄이 시작된 뒤에 눌러 주세요.');
+  early.player.t = 5; // before the first line
+  early.studio.markBreak();
+  assert.equal(lastToast(early.dom), '줄이 시작된 뒤에 눌러 주세요.');
+  assert.ok(early.studio.lines.every((l) => l.end == null));
+});
+
+/* ---------- studio-6 / flows-14: storage that refuses writes ---------- */
+
+for (const storage of ['readonly', 'dead']) {
+  test(`studio-6: with ${storage} storage the preview and the way back keep the work`, () => {
+    const env = fresh({ storage });
+    const warnings = env.dom.toastNode.said.filter((text) => text.includes('임시 저장이 안 돼요'));
+    assert.equal(warnings.length, 1, 'the warning is still shown, once');
+
+    env.studio.setStep('save');
+    env.studio.preview();
+    assert.equal(env.previews.length, 1);
+    assert.equal(timedCount(loadDraft(env.song.id).lines), 10, 'the stage can read the draft back');
+
+    // Coming back from the preview: the route change, then the lyrics arriving.
+    env.studio.begin(env.song);
+    env.studio.open(env.song, null);
+    assert.equal(timedCount(env.studio.lines), 10);
+    assert.equal(env.studio.step, 'sync');
+
+    // Even with nothing to read back at all, lines that were never stored are not thrown away.
+    store.remove(`draft:${env.song.id}`);
+    env.studio.open(env.song, null);
+    assert.equal(timedCount(env.studio.lines), 10);
+  });
+}
+
+/* ---------- studio-7: time-tagged and plain lines together ---------- */
+
+test('studio-7: plain lines pasted with time-tagged ones are kept', () => {
+  const { linesFromText } = studioModule;
+  assert.deepEqual(pairs(linesFromText('[00:10.00]made-up a\n[00:15.00]made-up b\nmade-up c\nmade-up d', [])), [
+    ['made-up a', 10],
+    ['made-up b', 15],
+    ['made-up c', null],
+    ['made-up d', null],
+  ]);
+
+  const env = fresh({ texts: [], timed: 0 });
+  typeText(env.dom, '[ti:Placeholder]\n[00:10.00]made-up a\n[00:15.00]made-up b\n[00:18.00]\nmade-up c\n\nmade-up d');
+  assert.equal(env.dom.byId('studioCount').textContent, '4줄');
+  env.studio.setStep('sync');
+  assert.deepEqual(env.studio.lines, [
+    { text: 'made-up a', t: 10, end: null },
+    { text: 'made-up b', t: 15, end: 18 },
+    { text: 'made-up c', t: null, end: null },
+    { text: 'made-up d', t: null, end: null },
+  ]);
+  assert.equal(env.dom.byId('studioText').value, 'made-up a\nmade-up b\nmade-up c\nmade-up d');
+  assert.equal(env.studio.cursor, 2);
+});
+
+test('studio-7: tagged lines added below a timed list do not replace it', () => {
+  const env = fresh();
+  env.studio.setStep('write');
+  typeText(env.dom, `${env.dom.byId('studioText').value}\n[01:20.00]extra one\n[01:25.00]extra two`);
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 80, 85]);
+  assert.equal(loadDraft(env.song.id).lines.length, 12);
+});
+
+test('studio-7: a whole .lrc is still read as one, and one tagged line keeps its time', () => {
+  const { linesFromText } = studioModule;
+  const WHOLE = '[ar:Nobody]\n[00:10.00][00:30.00]made-up a\n[00:20.00]made-up b\n[00:25.00]';
+  assert.deepEqual(linesFromText(WHOLE, timedLines(['x', 'y'])), [
+    { text: 'made-up a', t: 10, end: null },
+    { text: 'made-up b', t: 20, end: 25 },
+    { text: 'made-up a', t: 30, end: null },
+  ]);
+  assert.deepEqual(linesFromText('[00:10.50]made-up a', []), [{ text: 'made-up a', t: 10.5, end: null }]);
+  // Plain text only: times come from the lines it replaces.
+  assert.deepEqual(pairs(linesFromText('x\ny\nz', timedLines(['x', 'y']))), [
+    ['x', 10],
+    ['y', 15],
+    ['z', null],
+  ]);
+  // A remembered time that no longer fits before a typed tag is dropped, not kept out of order.
+  assert.deepEqual(pairs(linesFromText('x\n[00:05.00]new', timedLines(['x']))), [
+    ['x', null],
+    ['new', 5],
+  ]);
+});
+
+/* ---------- studio-8: drafts and the published lyrics ---------- */
+
+const PUBLISHED = '[00:10.00]made-up a\n[00:15.00]made-up  b\n[00:20.00]made-up c\n';
+
+test('studio-8: looking at published lyrics, previewing them and visiting step 1 leave no draft', () => {
+  const env = fresh({ texts: [], pub: published(PUBLISHED) });
+  assert.equal(env.studio.step, 'sync');
+  assert.equal(loadDraft(env.song.id), null, 'opening writes nothing, double space or not');
+  env.studio.setStep('save');
+  env.studio.preview();
+  assert.deepEqual(env.previews, [{ id: env.song.id, from: 7 }]);
+  assert.equal(loadDraft(env.song.id), null, 'nor does the preview');
+  env.studio.setStep('write');
+  env.studio.setStep('sync');
+  assert.equal(loadDraft(env.song.id), null, 'nor does a look at step 1');
+  assert.equal(env.dom.data.size, 0);
+
+  env.studio.nudge(1, 1); // a real edit
+  assert.equal(loadDraft(env.song.id).lines[1].t, 15.1);
+});
+
+test('studio-8: a draft older than the published lyrics is pointed out, with a way to start again', () => {
+  const env = fresh({ texts: [], pub: published(PUBLISHED) });
+  env.studio.nudge(1, 1);
+  assert.equal(env.studio.notice.hidden, true);
+
+  // Same published file later: the draft is the owner's own edit, nothing to say.
+  const same = reopen(env, published(PUBLISHED));
+  assert.equal(same.studio.notice.hidden, true);
+  assert.equal(same.studio.lines[1].t, 15.1);
+
+  // The file was corrected by hand since.
+  const NEWER = '[00:10.00]made-up a\n[00:15.00]made-up b fixed\n[00:20.00]made-up c\n[00:25.00]made-up d\n';
+  const later = reopen(env, published(NEWER));
+  assert.equal(later.studio.lines.length, 3, 'the draft is still what is shown');
+  assert.equal(later.studio.notice.hidden, false);
+  assert.match(later.studio.noticeText.textContent, /게시된 가사가 바뀌었어요/);
+  assert.equal(later.studio.noticeBtn.hidden, false);
+  assert.equal(later.studio.noticeBtn.textContent, '게시된 가사로 다시 시작');
+  assert.equal(later.studio.notice.parent, later.dom.root);
+
+  later.studio.noticeBtn.fire('click');
+  assert.equal(later.studio.lines.length, 3, 'one press only asks');
+  later.clock.advance(1000);
+  later.studio.noticeBtn.fire('click');
+  assert.deepEqual(later.studio.lines.map((l) => l.text), ['made-up a', 'made-up b fixed', 'made-up c', 'made-up d']);
+  assert.equal(later.studio.notice.hidden, true);
+  assert.equal(loadDraft(env.song.id), null);
+  assert.equal(later.dom.data.size, 0, 'nothing of the old draft is left in storage');
+});
+
+test('studio-8: a draft from before this check, and a file saved from the draft itself', () => {
+  // An old draft with no record of what it began from: it differs, and that is all that is said.
+  const dom = installDom();
+  installClock();
+  const song = newSong();
+  saveDraft(song.id, [
+    { text: 'made-up a', t: 11, end: null },
+    { text: 'made-up b', t: 16, end: null },
+  ]);
+  const studio = new Studio({ root: dom.root, getPlayer: () => null, onPreview: () => {} });
+  studio.open(song, published(PUBLISHED));
+  assert.equal(studio.notice.hidden, false);
+  assert.match(studio.noticeText.textContent, /게시된 가사와 내용이 달라요/);
+  assert.equal(studio.noticeBtn.hidden, false);
+
+  // Timed from nothing, saved, deployed: the published file is this draft, so there is nothing to point out.
+  const env = fresh({ texts: rowsOfText(4), timed: 3 });
+  const deployed = published(env.studio.exportText());
+  const back = reopen(env, deployed);
+  assert.equal(back.studio.lines.length, 4);
+  assert.equal(back.studio.notice.hidden, true);
+});
+
+test('studio-8: reset goes back to the published lyrics', () => {
+  const env = fresh({ texts: [], pub: published(PUBLISHED) });
+  env.studio.nudge(0, 1);
+  env.studio.setStep('save');
+  env.studio.reset();
+  env.clock.advance(1000);
+  env.studio.reset();
+  assert.deepEqual(times(env.studio), [10, 15, 20]);
+  assert.equal(env.studio.step, 'sync');
+  assert.equal(env.dom.byId('studioText').value, 'made-up a\nmade-up b\nmade-up c');
+  assert.equal(loadDraft(env.song.id), null);
+});
+
+test('published lyrics that could not be loaded are not taken for "no lyrics"', () => {
+  const FAILED = { source: null, meta: {}, lines: [], failed: true };
+  const env = fresh({ texts: [], pub: published(PUBLISHED) });
+  env.studio.nudge(1, 1);
+  const offline = reopen(env, FAILED);
+  assert.equal(offline.studio.lines[1].t, 15.1, 'the draft is kept');
+  assert.equal(offline.studio.notice.hidden, false);
+  assert.match(offline.studio.noticeText.textContent, /불러오지 못했어요/);
+  assert.equal(offline.studio.noticeBtn.hidden, true, 'there is nothing to restart from');
+  offline.studio.restart();
+  offline.clock.advance(1000);
+  offline.studio.restart();
+  assert.equal(offline.studio.lines[1].t, 15.1);
+
+  // Back online with the same file: the draft still counts as an edit of it, not as out of date.
+  const online = reopen(env, published(PUBLISHED));
+  assert.equal(online.studio.notice.hidden, true);
+
+  const bare = fresh({ texts: [], pub: FAILED });
+  assert.equal(bare.studio.lines.length, 0);
+  assert.equal(bare.studio.notice.hidden, false);
+  assert.equal(bare.studio.noticeBtn.hidden, true);
+});
+
+/* ---------- studio-9 / flows-13: text typed in step 1 ---------- */
+
+test('studio-9: text typed in step 1 survives leaving the studio and a reload', () => {
+  const TYPED = 'made-up a\n\nmade-up b\nmade-up c';
+  const env = fresh({ texts: [] });
+  typeText(env.dom, TYPED);
+  assert.equal(env.dom.byId('studioText').value, TYPED, 'typing is not read into lines, so the field is left alone');
+  assert.equal(env.studio.lines.length, 0);
+  env.studio.leave();
+
+  const back = reopen(env);
+  assert.equal(back.dom.byId('studioText').value, TYPED);
+  assert.equal(back.dom.byId('studioCount').textContent, '3줄');
+  assert.equal(back.studio.step, 'write');
+  assert.equal(loadDraft(env.song.id), null, 'nothing was timed or applied on the way');
+
+  // Once the text has become lines it is no longer kept twice.
+  back.studio.setStep('sync');
+  assert.equal(back.studio.lines.length, 3);
+  assert.equal(store.get(`draftText:${env.song.id}`), null);
+  const applied = reopen(back);
+  assert.equal(applied.studio.step, 'sync');
+  assert.equal(applied.dom.byId('studioText').value, 'made-up a\nmade-up b\nmade-up c');
+});
+
+test('studio-9: typing is saved after a short pause, without leave()', () => {
+  const env = fresh({ texts: [] });
+  typeText(env.dom, 'made-up a');
+  env.clock.advance(200);
+  typeText(env.dom, 'made-up a\nmade-up b');
+  env.clock.advance(399);
+  assert.equal(store.get(`draftText:${env.song.id}`), null, 'not on every keystroke');
+  env.clock.advance(1);
+  assert.equal(store.get(`draftText:${env.song.id}`), 'made-up a\nmade-up b');
+
+  // Edits to an existing timed list come back too, next to the lines they have not replaced yet.
+  const timed = fresh({ texts: rowsOfText(3) });
+  timed.studio.setStep('write');
+  typeText(timed.dom, 'made-up row 0\nmade-up row 1 and more\nmade-up row 2');
+  timed.studio.leave();
+  const back = reopen(timed);
+  assert.equal(back.studio.step, 'write');
+  assert.equal(back.dom.byId('studioText').value, 'made-up row 0\nmade-up row 1 and more\nmade-up row 2');
+  assert.deepEqual(times(back.studio), [10, 15, 20]);
+  back.studio.setStep('sync');
+  assert.deepEqual(times(back.studio), [10, 15, 20], 'a one-line rewording keeps its time');
+  assert.equal(back.studio.lines[1].text, 'made-up row 1 and more');
+
+  // Reset forgets typed text as well.
+  back.studio.setStep('write');
+  typeText(back.dom, 'half an idea');
+  back.studio.leave();
+  assert.equal(store.get(`draftText:${timed.song.id}`), 'half an idea');
+  back.studio.reset();
+  back.clock.advance(1000);
+  back.studio.reset();
+  assert.equal(store.get(`draftText:${timed.song.id}`), null);
+  assert.equal(reopen(back).dom.byId('studioText').value, '');
+});
+
+/* ---------- studio-10: the two-press reset ---------- */
+
+test('studio-10: a double click does not wipe the draft, and nothing is armed at the start', () => {
+  const env = fresh();
+  const button = env.dom.byId('saveReset');
+  env.studio.setStep('save');
+  button.fire('click');
+  env.clock.advance(150);
+  button.fire('click');
+  assert.equal(env.studio.lines.length, 10);
+  assert.equal(button.textContent, '한 번 더 누르면 지워져요');
+  env.clock.advance(300);
+  button.fire('click'); // 450 ms after the first: still too soon
+  assert.equal(env.studio.lines.length, 10);
+  env.clock.advance(150);
+  button.fire('click'); // 600 ms after the first
+  assert.equal(env.studio.lines.length, 0);
+  assert.equal(lastToast(env.dom), '초안을 지웠어요.');
+  assert.equal(button.textContent, '이 곡의 초안 지우기');
+  assert.equal(loadDraft(env.song.id), null);
+
+  // One press shortly after the page loaded is a first press like any other.
+  const early = fresh({ clockStart: 0 });
+  early.clock.now = 3000;
+  early.studio.setStep('save');
+  early.studio.reset();
+  assert.equal(early.studio.lines.length, 10);
+});
+
+test('studio-10: the second press has to come within four seconds', () => {
+  const env = fresh();
+  const button = env.dom.byId('saveReset');
+  env.studio.setStep('save');
+  button.fire('click');
+  env.clock.advance(4100);
+  assert.equal(button.textContent, '이 곡의 초안 지우기', 'the question is withdrawn');
+  button.fire('click'); // asks again
+  assert.equal(env.studio.lines.length, 10);
+  assert.equal(button.textContent, '한 번 더 누르면 지워져요');
+  env.clock.advance(3900);
+  button.fire('click');
+  assert.equal(env.studio.lines.length, 0);
+});
+
+/* ---------- studio-13 / flows-19 (c): the download ---------- */
+
+async function withFakeUrls(run) {
+  const real = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  const log = { made: 0, revoked: [] };
+  URL.createObjectURL = () => `blob:fake-${++log.made}`;
+  URL.revokeObjectURL = (url) => void log.revoked.push(url);
+  try {
+    await run(log);
+  } finally {
+    URL.createObjectURL = real.create;
+    URL.revokeObjectURL = real.revoke;
+  }
+}
+
+test('studio-13: the download is announced as started, and its URL lives for a minute', async () => {
+  await withFakeUrls(async (log) => {
+    const env = fresh();
+    let clicked = null;
+    const append = env.dom.body.append.bind(env.dom.body);
+    env.dom.body.append = (node) => {
+      if (node.tagName === 'A') node.addEventListener('click', () => (clicked = { ...node.attrs }));
+      append(node);
+    };
+    await env.studio.saveFile();
+    assert.deepEqual(clicked, { href: 'blob:fake-1', download: `${env.song.id}.lrc` });
+    assert.equal(lastToast(env.dom), `${env.song.id}.lrc 내려받기를 시작했어요. 안 보이면 내용 복사를 써 주세요.`);
+    env.clock.advance(59_000);
+    assert.deepEqual(log.revoked, [], 'a slow download prompt can still be answered');
+    env.clock.advance(1000);
+    assert.deepEqual(log.revoked, ['blob:fake-1']);
+  });
+});
+
+test('studio-13: in an in-app browser no download is attempted and copying is the main way out', async () => {
+  await withFakeUrls(async (log) => {
+    const env = fresh({ inApp: true });
+    assert.ok(!env.dom.byId('saveCopy').classList.contains('btn--ghost'));
+    assert.ok(env.dom.byId('saveFile').classList.contains('btn--ghost'));
+    await env.studio.saveFile();
+    assert.equal(log.made, 0);
+    assert.equal(env.dom.body.children.length, 0);
+    assert.match(lastToast(env.dom), /내용 복사를 써 주세요/);
+    assert.match(lastToast(env.dom), /앱 안/);
+
+    // Elsewhere the buttons are as the page ships them.
+    const plain = fresh();
+    assert.ok(plain.dom.byId('saveCopy').classList.contains('btn--ghost'));
+    assert.ok(!plain.dom.byId('saveFile').classList.contains('btn--ghost'));
+  });
+});
+
+/* ---------- lyric time: the player's clock plus the song's offset ---------- */
+
+test('a song with an offset is timed, shown and sought in lyric time', () => {
+  const env = fresh({ song: newSong({ offset: 0.5 }), texts: rowsOfText(3), timed: 0 });
+  env.player.t = 12;
+  env.studio.tap();
+  env.player.t = 17;
+  env.studio.tap();
+  assert.deepEqual(times(env.studio), [12.5, 17.5, null], 'what the stage will compare with its own clock + offset');
+
+  // update() is handed the raw player clock.
+  env.studio.update(11.9);
+  assert.ok(!env.studio.rows[0].li.classList.contains('is-playing'));
+  env.studio.update(12.1);
+  assert.ok(env.studio.rows[0].li.classList.contains('is-playing'));
+
+  env.studio.pick(1); // three seconds of run-up before 17.5 in lyric time
+  assert.equal(env.player.seeks.at(-1), 14);
+  env.studio.listen(1);
+  assert.equal(env.player.starts.at(-1), 15);
+  env.studio.pick(2); // untimed: a second before the line above
+  assert.equal(env.player.seeks.at(-1), 16);
+
+  env.player.t = 19;
+  env.studio.markBreak();
+  assert.equal(env.studio.lines[1].end, 19.5);
+
+  env.studio.setStep('save');
+  env.studio.preview();
+  assert.deepEqual(env.previews, [{ id: env.song.id, from: 9 }], 'a player position, three seconds before the first line');
+  assert.match(env.studio.exportText(), /\[00:12\.50\]made-up row 0/);
+});
+
+/* ---------- begin(): the studio half of studio-12 / flows-12 ---------- */
+
+test('begin() leaves an empty studio that takes no input until open()', () => {
+  const env = fresh();
+  const draftBefore = JSON.stringify(loadDraft(env.song.id).lines);
+  const next = newSong();
+  env.studio.begin(next);
+
+  assert.equal(env.studio.rows.length, 0);
+  assert.equal(env.dom.byId('syncList').children.length, 0);
+  assert.equal(env.dom.byId('studioText').value, '');
+  assert.equal(env.dom.byId('studioText').disabled, true);
+  assert.equal(env.studio.step, 'write');
+
+  env.player.t = 99;
+  assert.equal(env.studio.handleKey(bodyKey(' ')), false);
+  assert.equal(env.studio.handleKey(bodyKey('Backspace')), false);
+  env.studio.tap();
+  env.dom.byId('tapBtn').fire('pointerdown');
+  env.dom.byId('tapBtn').fire('click');
+  env.dom.byId('tapUndo').fire('click');
+  env.dom.byId('tapBreak').fire('click');
+  env.dom.tabs[1].fire('click');
+  env.studio.setStep('sync');
+  env.dom.byId('saveReset').fire('click');
+  env.clock.advance(1000);
+  env.dom.byId('saveReset').fire('click');
+  assert.equal(env.studio.step, 'write');
+  assert.equal(JSON.stringify(loadDraft(env.song.id).lines), draftBefore, 'the song before is not touched');
+  assert.equal(loadDraft(next.id), null);
+  assert.equal(env.player.plays, 0);
+
+  env.studio.open(next, published(PUBLISHED));
+  assert.equal(env.dom.byId('studioText').disabled, false);
+  assert.equal(env.studio.rows.length, 3);
+  assert.equal(env.studio.step, 'sync');
+  assert.equal(env.studio.handleKey(bodyKey('Backspace')), true);
+});
+
+test('before the first open() the editor takes no input, and begin() keeps text typed for the song being left', () => {
+  const dom = installDom();
+  installClock();
+  const studio = new Studio({ root: dom.root, getPlayer: () => null, onPreview: () => {} });
+  assert.equal(dom.byId('studioText').disabled, true);
+  assert.equal(studio.handleKey(bodyKey(' ')), false);
+  studio.setStep('sync');
+  assert.equal(studio.step, 'write');
+
+  const env = fresh({ texts: [] });
+  typeText(env.dom, 'made-up a\nmade-up b');
+  env.studio.begin(newSong()); // the app went straight to another song, without leave()
+  assert.equal(store.get(`draftText:${env.song.id}`), 'made-up a\nmade-up b');
+});

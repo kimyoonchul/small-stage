@@ -4,7 +4,8 @@
 //   node tools/add-song.mjs <youtube url or id> [options]
 //
 //   --mr <url>       an instrumental version of the same song (same length), offered as "MR"
-//   --id <slug>      id used in links and for lyrics/<id>.lrc (default: from the title, else the video id)
+//   --vocal          the video is the original with vocals, even if its title reads like an instrumental
+//   --id <slug>      id used in links and for lyrics/<id>.lrc (default: from a Latin title, else the video id)
 //   --lrclib <id>    use this LRCLIB record for the lyrics (when the automatic lookup misses it)
 //   --title <text>   override the title
 //   --artist <text>  override the artist
@@ -59,13 +60,43 @@ export function slugify(text) {
   return slug.length >= 2 ? slug : '';
 }
 
-const INSTRUMENTAL = /\s*[\[(（]?\s*(?:instrumental|inst\.?|mr|off\s*vocal|karaoke(?:\s*ver(?:sion|\.)?)?|반주)\s*[\])）]?\s*$/i;
+/**
+ * The id used in links and for lyrics/<id>.lrc.
+ * Returns { id, fromVideo }; fromVideo means no readable id could be made from the title.
+ */
+export function chooseId({ flagId, title, videoId }) {
+  if (flagId !== undefined) {
+    // The id is the shared link and a file name: never repair it silently.
+    if (!SONG_ID.test(flagId)) {
+      throw new Error(`--id 는 영문, 숫자, -, _ 만 쓸 수 있어요 (첫 글자는 영문이나 숫자, 64자까지). 받은 값: "${flagId}"`);
+    }
+    return { id: flagId, fromVideo: false };
+  }
+  // A slug keeps only the Latin part, so "<한글 제목> (Live)" would become "live": use it for all-Latin titles only.
+  const otherScript = /[^\p{Script=Latin}\p{N}\p{P}\p{Z}\p{S}]/u.test(String(title ?? '').normalize('NFC'));
+  const slug = otherScript ? '' : slugify(title);
+  if (slug) return { id: slug, fromVideo: false };
+  // A song id must start with a letter or digit; a video id may start with - or _.
+  return { id: /^[A-Za-z0-9]/.test(videoId) ? videoId : `s${videoId}`, fromVideo: true };
+}
 
-/** "Song Instrumental" -> { title: "Song", instrumental: true } */
-export function splitInstrumental(title) {
+// The keyword has to stand on its own: "Against" and "Premr" are ordinary words.
+const INSTRUMENTAL = /\s*[\[(（]?\s*(?<![\p{L}\p{N}])(?:instrumental|inst\.?|mr|off\s*vocal|karaoke(?:\s*ver(?:sion|\.)?)?|반주)\s*[\])）]?\s*$/iu;
+
+/**
+ * "Song Instrumental" -> { title: "Song", instrumental: true }
+ * It is a guess from the title; `vocal` is the owner saying the video has the vocals (--vocal).
+ */
+export function splitInstrumental(title, { vocal = false } = {}) {
   const text = String(title ?? '').trim();
-  if (INSTRUMENTAL.test(text)) return { title: text.replace(INSTRUMENTAL, '').trim() || text, instrumental: true };
-  return { title: text, instrumental: false };
+  if (vocal || !INSTRUMENTAL.test(text)) return { title: text, instrumental: false };
+  const rest = text
+    .replace(INSTRUMENTAL, '')
+    .replace(/\s*[-–|:]\s*$/, '')
+    .trim();
+  // A title that is nothing but the keyword ("Karaoke") is the name of a song.
+  if (!rest) return { title: text, instrumental: false };
+  return { title: rest, instrumental: true };
 }
 
 /**
@@ -172,30 +203,45 @@ export function formatRegistry(registry) {
   return `{\n${[...head, body].join(',\n')}\n}\n`;
 }
 
-/** Synced lyrics on LRCLIB for this track, if any: returns the LRCLIB track id or null. */
+/**
+ * Which LRCLIB search result to link: { id, candidate }.
+ * A record is linked only when its length matches the video's. When the video's length is
+ * unknown, the first synced record is returned as a candidate for the owner to check,
+ * because it may be a live or remix version.
+ */
+export function pickLrclibHit(records, duration) {
+  const synced = (Array.isArray(records) ? records : []).filter((r) => r && r.syncedLyrics);
+  if (!duration) {
+    const first = synced[0];
+    const candidate = first ? { id: first.id, trackName: first.trackName, artistName: first.artistName, duration: first.duration } : null;
+    return { id: null, candidate };
+  }
+  const hit = synced.find((r) => Math.abs(r.duration - duration) <= 2);
+  return { id: hit ? hit.id : null, candidate: null };
+}
+
+/** Synced lyrics on LRCLIB for this track, if any: { id, candidate } as in pickLrclibHit. */
 async function findOnLrclib({ title, artist, duration }) {
   const q = (params) => new URLSearchParams(params).toString();
   try {
     if (duration) {
       const exact = await getJson(`https://lrclib.net/api/get?${q({ track_name: title, artist_name: artist, duration: String(duration) })}`);
-      if (exact.ok && exact.data && exact.data.syncedLyrics) return exact.data.id;
+      if (exact.ok && exact.data && exact.data.syncedLyrics) return { id: exact.data.id, candidate: null };
     }
     const search = await getJson(`https://lrclib.net/api/search?${q({ track_name: title, artist_name: artist })}`);
-    if (search.ok && Array.isArray(search.data)) {
-      const hit = search.data.find((r) => r.syncedLyrics && (!duration || Math.abs(r.duration - duration) <= 2));
-      if (hit) return hit.id;
-    }
+    if (search.ok) return pickLrclibHit(search.data, duration);
   } catch {
     /* offline or blocked: the song still works, just without ready-made lyrics */
   }
-  return null;
+  return { id: null, candidate: null };
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = { urls: [], flags: {} };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') args.flags.dryRun = true;
+    else if (a === '--vocal') args.flags.vocal = true;
     else if (a === '--help' || a === '-h') args.flags.help = true;
     else if (a.startsWith('--')) {
       const value = argv[++i];
@@ -209,7 +255,7 @@ function parseArgs(argv) {
 async function main() {
   const { urls, flags } = parseArgs(process.argv.slice(2));
   if (flags.help || urls.length !== 1) {
-    console.log('사용법: node tools/add-song.mjs <유튜브 주소> [--mr <반주 영상 주소>] [--id <영문 id>] [--title 제목] [--artist 가수] [--lrclib <번호>] [--dry-run]');
+    console.log('사용법: node tools/add-song.mjs <유튜브 주소> [--mr <반주 영상 주소>] [--vocal] [--id <영문 id>] [--title 제목] [--artist 가수] [--lrclib <번호>] [--dry-run]');
     process.exit(flags.help ? 0 : 1);
   }
 
@@ -223,9 +269,21 @@ async function main() {
   const mrVideo = mrId ? await lookUpVideo(mrId) : null;
   if (mrVideo && !mrVideo.embeddable) throw new Error('--mr 영상은 다른 사이트에서 재생할 수 없게 설정돼 있어요.');
 
+  // Hints that ask for another run with a different option; see the note after the entry is written.
+  let rerunHint = false;
+  // YouTube sometimes answers with a consent or bot-check page that has none of this.
+  if (!video.duration) {
+    console.warn(
+      video.description
+        ? '! 영상 길이를 읽지 못했어요. 곡 길이가 빠진 채로 들어가요.'
+        : '! 영상 길이와 설명을 읽지 못했어요. 곡 길이, 앨범, 크레딧이 빠진 채로 들어가요. 잠시 뒤에 다시 해 보거나 data/songs.json 에 직접 적어 주세요.',
+    );
+  }
+  if (mrVideo && !mrVideo.duration) console.warn('! --mr 영상의 길이를 읽지 못해서 두 영상의 길이가 같은지 확인하지 못했어요.');
+
   const topic = parseTopicDescription(video.description);
   const isTopic = / - Topic$/.test(video.author) || Boolean(topic);
-  const named = splitInstrumental((topic && topic.title) || video.title);
+  const named = splitInstrumental((topic && topic.title) || video.title, { vocal: Boolean(flags.vocal) });
   const title = flags.title || named.title;
   const artist = flags.artist || (topic && topic.artist) || video.author.replace(/ - Topic$/, '');
 
@@ -233,15 +291,22 @@ async function main() {
   if (mrVideo) {
     tracks.mr = mrVideo.id;
     tracks.vocal = video.id;
-  } else if (named.instrumental) tracks.mr = video.id;
-  else tracks.vocal = video.id;
+  } else if (named.instrumental) {
+    tracks.mr = video.id;
+    console.warn('! 제목이 반주 영상처럼 보여서 MR 로 넣어요. 보컬이 들어간 원곡이면 --vocal 을 붙여 주세요.');
+    rerunHint = true;
+  } else tracks.vocal = video.id;
 
   if (mrVideo && video.duration && mrVideo.duration && Math.abs(video.duration - mrVideo.duration) > 2) {
     console.warn(`! 두 영상의 길이가 달라요 (${video.duration}초 / ${mrVideo.duration}초). 가사 싱크가 한쪽에서 어긋날 수 있어요.`);
   }
 
-  let id = flags.id || slugify(title) || video.id;
-  if (!SONG_ID.test(id)) id = `s${id}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+  const chosen = chooseId({ flagId: flags.id, title, videoId: video.id });
+  const id = chosen.id;
+  if (chosen.fromVideo) {
+    console.warn(`! 제목으로 영문 id 를 만들 수 없어서 영상 id 를 써요 (#/s/${id}). 읽기 쉬운 링크를 원하면 --id <영문 id> 를 붙여 주세요.`);
+    rerunHint = true;
+  }
 
   const entry = { id, title, artist };
   if (topic && topic.album) entry.album = topic.album;
@@ -252,6 +317,7 @@ async function main() {
   if (topic && Object.keys(topic.credits).length) entry.credits = topic.credits;
 
   let lrclib = null;
+  let candidate = null;
   if (flags.lrclib !== undefined) {
     const wanted = Number(flags.lrclib);
     const record = Number.isInteger(wanted) && wanted > 0 ? await checkLrclibRecord(wanted) : null;
@@ -261,7 +327,17 @@ async function main() {
     }
     lrclib = record.id;
   } else {
-    lrclib = await findOnLrclib({ title, artist, duration: video.duration });
+    const found = await findOnLrclib({ title, artist, duration: video.duration });
+    lrclib = found.id;
+    candidate = found.candidate;
+    if (candidate) {
+      const c = candidate;
+      const length = Number.isFinite(c.duration) ? `${Math.round(c.duration)}초` : '길이 모름';
+      console.warn(
+        `! 영상 길이를 몰라서 LRCLIB 가사를 자동으로 연결하지 않았어요. 후보: ${c.id}번 "${c.trackName}" - ${c.artistName} (${length}).\n  같은 버전이 맞으면 --lrclib ${c.id} 옵션을 붙여 주세요.`,
+      );
+      rerunHint = true;
+    }
   }
   if (lrclib) entry.lrclib = lrclib;
 
@@ -281,10 +357,14 @@ async function main() {
   await writeFile(REGISTRY, formatRegistry(registry), 'utf8');
 
   console.log(`\n"${title}" 을(를) 목록에 넣었어요.`);
+  // Running again as it is would stop at "이미 목록에 있어요".
+  if (rerunHint) console.log('위 안내대로 옵션을 바꿔 다시 넣으려면 data/songs.json 에서 이 곡을 먼저 지워 주세요.');
   console.log(
     lrclib
       ? '싱크 가사가 LRCLIB에 있어서 바로 부를 수 있어요.'
-      : `공개된 싱크 가사는 찾지 못했어요. 사이트에서 #/studio/${id} 를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 로 넣어 주세요.\n(영어 제목으로 올라가 있을 수도 있어요. lrclib.net 에서 찾으면 --lrclib <번호> 로 연결할 수 있어요.)`,
+      : candidate
+        ? `싱크 가사는 아직 연결하지 않았어요. LRCLIB ${candidate.id}번이 같은 버전이면 data/songs.json 의 이 곡에 "lrclib": ${candidate.id} 줄을 넣어도 돼요. 아니면 사이트에서 #/studio/${id} 를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 로 넣어 주세요.`
+        : `공개된 싱크 가사는 찾지 못했어요. 사이트에서 #/studio/${id} 를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 로 넣어 주세요.\n(영어 제목으로 올라가 있을 수도 있어요. lrclib.net 에서 찾으면 --lrclib <번호> 로 연결할 수 있어요.)`,
   );
 }
 
