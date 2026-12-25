@@ -1326,6 +1326,7 @@ code {
 
 .syncrow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 0;
@@ -1388,8 +1389,18 @@ code {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.syncrow.is-cursor .syncrow__tools {
+/* Listening to a line and nudging it only mean something once the line has a time. */
+.syncrow.is-cursor.is-timed .syncrow__tools {
   display: inline-flex;
+}
+
+/* On a phone the three tools take a row of their own, or they squeeze the lyric into a ribbon. */
+@media (max-width: 599px) {
+  .syncrow.is-cursor.is-timed .syncrow__tools {
+    flex-basis: 100%;
+    justify-content: flex-end;
+    padding: 0 0 8px 14px;
+  }
 }
 
 .syncrow.is-cursor .syncrow__text {
