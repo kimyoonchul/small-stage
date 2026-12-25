@@ -182,7 +182,10 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
             stopWatch();
             if (started) setAd(false); // a paused ad is still in front of the song
           } else if (code === PS.UNSTARTED && !startWatch && !started) {
-            watchStart(false); // started from YouTube's own button: there may be an ad first
+            // Either YouTube's own button was pressed, or a start the page asked for fell back
+            // here after buffering (seen on the real player after a version switch). An ad may
+            // follow; only a start the page asked for can be called blocked.
+            watchStart(wantPlay);
           }
           if (onState) onState(code);
         },

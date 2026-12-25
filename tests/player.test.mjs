@@ -758,6 +758,30 @@ test('just after a version switch, a report still naming the old video is not an
   assert.deepEqual(fake.did('cue').at(-1), ['cue', { videoId: 'bbbbbbbbbbb', startSeconds: 0 }]);
 });
 
+test('a start that buffers, falls back to unstarted and stands still is still called blocked', async () => {
+  const { player, seen } = await setup();
+  // Seen on the real player after a version switch: 3, then -1, then 3 and 1.
+  player.load('bbbbbbbbbbb', 14);
+  fake.emit(3);
+  fake.emit(-1);
+  advance(3500);
+  assert.equal(player.isBlocked(), false, 'four seconds of patience once the player has answered');
+  advance(1000);
+  assert.equal(player.isBlocked(), true);
+  assert.deepEqual(seen.blocked, [true]);
+  fake.emit(3);
+  fake.emit(1);
+  assert.equal(player.isBlocked(), false);
+});
+
+test("a start from YouTube's own button that stands still raises no hint", async () => {
+  const { player, seen } = await setup();
+  fake.emit(-1); // the visitor pressed the button inside the video; the page asked for nothing
+  advance(6000);
+  assert.equal(player.isBlocked(), false);
+  assert.deepEqual(seen.blocked, []);
+});
+
 test('a song the player only ever names by another id is left to play', async () => {
   const { player, seen } = await setup();
   // YouTube serves this song under a different id from the start: nothing ever names ours.
