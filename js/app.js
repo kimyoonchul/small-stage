@@ -253,8 +253,11 @@ async function showPlay(view, song, params, token) {
   const video = song.tracks[state.track];
   const keepPlaying = state.keepPlaying && view === 'stage' && !songChanged;
   state.keepPlaying = false;
+  // Between two addresses of the same song on the stage (into or out of the sample view, say)
+  // only the lyric panel changes: the music goes on.
+  const sameStage = view === 'stage' && cameFrom === 'stage' && !songChanged;
   if (songChanged || cameFrom === 'home') ensurePlayer(video, true);
-  else if (state.player && !keepPlaying) state.player.pause();
+  else if (state.player && !keepPlaying && !sameStage) state.player.pause();
   if (state.player && view !== 'studio') state.player.setRate(1);
   if (view === 'studio') studio.paintSpeed(Boolean(state.player && state.player.rate() < 1));
 
@@ -840,6 +843,9 @@ function showEnding() {
   els.ticketTime.textContent = formatClock(total);
   els.ticketStamp.textContent = sangItThrough(played.seconds(), total) ? '완창' : '참 잘했어요';
   els.ticketName.value = store.get('name', '') || '';
+  // A sheet that was open would still be there, underneath, when the ticket is closed.
+  closeDialog(els.sheetMore);
+  closeDialog($('#sheetTheme'));
   openDialog(els.ending);
   // The ticket takes the focus, not the name field (a phone would raise its keyboard over the
   // ticket) and not a button (a Space or Enter still held from the song would press it).
