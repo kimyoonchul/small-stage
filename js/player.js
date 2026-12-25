@@ -80,6 +80,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   let previousVideo = null; // the video currentVideo replaced, and when
   let changedAt = 0;
   let ownSeen = null; // the video this player has been seen playing under the id it was given
+  let leaving = false; // a playing video was just replaced: its "paused" report may still come
 
   // clock state
   let anchorMedia = 0;
@@ -147,6 +148,12 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
         onStateChange: (event) => {
           if (dead) return;
           let next = event.data;
+          // Replacing a playing video makes the player report "paused" for the video it is
+          // leaving, before the new one reports anything (measured: 2, -1, 3, -1, 3, 1). Nobody
+          // paused: taken at its word it would cancel the start that was just asked for.
+          const stale = leaving && next === PS.PAUSED;
+          leaving = false;
+          if (stale) return;
           if (next === PS.PLAYING && foreignVideo()) {
             // Not the song: put the song back, and keep this playback away from the page.
             cue(currentVideo, 0);
@@ -303,6 +310,9 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
       moving = moved && code === PS.UNSTARTED ? moving + 1 : 0;
       if (moving >= 2) {
         setBlocked(false);
+        // An ad only runs because someone started playback, perhaps on the video's own button.
+        // The song is wanted, so until something cancels that a version switch keeps it coming.
+        if (!ad) wantPlay = true;
         setAd(true);
       } else if (asked && !ad && !moved && performance.now() - began >= patience) {
         setBlocked(true);
@@ -331,6 +341,7 @@ export async function createPlayer(mount, { videoId, onState, onError, onBlocked
   }
 
   function reset(startSeconds) {
+    leaving = code === PS.PLAYING || code === PS.BUFFERING;
     cueStart = Math.max(0, Number(startSeconds) || 0);
     started = false;
     afterAd = null;

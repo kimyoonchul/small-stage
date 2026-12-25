@@ -18,6 +18,7 @@ class FakePlayer {
     this.url = null; // set to make getVideoUrl() answer something else
     this.destroyed = false;
     this.calls = [];
+    this.manual = false; // true: cue and load report nothing by themselves, the test emits each state
     fake = this;
     const ready = () => this.events.onReady({ target: this });
     if (FakePlayer.readyDelay) setTimeout(ready, FakePlayer.readyDelay);
@@ -57,14 +58,14 @@ class FakePlayer {
     this.video = arg.videoId;
     this.url = null;
     this.t = arg.startSeconds || 0;
-    this.emit(5);
+    if (!this.manual) this.emit(5);
   }
   loadVideoById(arg) {
     this.calls.push(['load', arg]);
     this.video = arg.videoId;
     this.url = null;
     this.t = 0;
-    this.emit(-1);
+    if (!this.manual) this.emit(-1);
   }
   playVideo() {
     this.calls.push(['play']);
@@ -476,6 +477,26 @@ test('an ad after a tap on the video itself is still noticed', async () => {
   assert.equal(player.time(), 0);
 });
 
+test("an ad started on the video's own button is a start under way", async () => {
+  const { player } = await setup();
+  assert.equal(player.isStarting(), false);
+  fake.emit(-1); // the visitor pressed the play button inside the video
+  advance(2500, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isAd(), true);
+  assert.equal(player.isStarting(), true, 'the song is on its way: a version switch must load, not cue');
+
+  // The page's pause button cancels it, and the ad running on does not bring the wish back.
+  player.pause();
+  assert.equal(player.isStarting(), false);
+  advance(2000, () => {
+    fake.t += 0.1;
+  });
+  assert.equal(player.isAd(), true);
+  assert.equal(player.isStarting(), false);
+});
+
 test('a quiet cued player is never called blocked on its own', async () => {
   const { seen } = await setup();
   fake.emit(-1);
@@ -541,6 +562,79 @@ test('switching to another recording mid-song carries the position over', async 
   fake.emit(3);
   fake.emit(1);
   assert.ok(Math.abs(player.time() - at) < 0.3);
+});
+
+test('the "paused" report for the video a switch leaves does not cancel the new start', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 30);
+  seen.states.length = 0;
+  fake.manual = true;
+
+  // Measured on the real player: loadVideoById over a playing video reports 2, -1, 3, -1, 3, 1,
+  // each one after the call has returned.
+  player.load('bbbbbbbbbbb', 30);
+  fake.emit(2);
+  assert.equal(player.isStarting(), true, 'nobody paused: the switch is still on its way');
+  assert.deepEqual(seen.states, [], 'the page is not told the song was paused');
+  fake.emit(-1);
+  assert.equal(player.isStarting(), true);
+
+  // A seek while the new video loads keeps the start going, and lands there.
+  player.seek(40);
+  assert.deepEqual(fake.did('cue'), [], 'cueing would have stopped the music');
+  fake.emit(3);
+  fake.emit(-1);
+  fake.emit(3);
+  fake.t = 30;
+  fake.emit(1);
+  assert.deepEqual(fake.did('seek').slice(-1), [['seek', 40]]);
+  assert.equal(player.isPlaying(), true);
+});
+
+test('a switch that stalls after the stale "paused" report is still called blocked', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 30);
+  fake.manual = true;
+  player.load('bbbbbbbbbbb', 30);
+  fake.emit(2);
+  fake.emit(-1);
+  advance(4500);
+  assert.deepEqual(seen.blocked, [true]);
+});
+
+test('a pause after the new video has answered is a real pause', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 30);
+  fake.manual = true;
+  player.load('bbbbbbbbbbb', 30);
+  fake.emit(2); // the video being left
+  fake.emit(-1);
+  seen.states.length = 0;
+  fake.emit(2); // the visitor tapped the video while it was loading
+  assert.equal(player.isStarting(), false);
+  assert.deepEqual(seen.states, [2]);
+});
+
+test('a "paused" report after cueing over a playing video is not passed on either', async () => {
+  const { player, seen } = await setup();
+  startSong(player, 30);
+  seen.states.length = 0;
+  fake.manual = true;
+  player.cue('bbbbbbbbbbb', 0);
+  fake.emit(2);
+  fake.emit(5);
+  assert.deepEqual(seen.states, [5]);
+  assert.equal(player.isStarting(), false);
+});
+
+test('loading over a video that was not playing expects no stale report', async () => {
+  const { player, seen } = await setup(); // cued, never played
+  fake.manual = true;
+  player.load('bbbbbbbbbbb', 0);
+  seen.states.length = 0;
+  fake.emit(2); // so this one is real: the start was paused
+  assert.deepEqual(seen.states, [2]);
+  assert.equal(player.isStarting(), false);
 });
 
 test('the playback speed is read back when a song starts', async () => {

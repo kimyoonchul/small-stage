@@ -213,7 +213,7 @@ export class Studio {
     this.rows = [];
     this.playingRow = -1;
     this.followed = -1;
-    this.lastKeyTap = 0;
+    this.lastKeyTap = -Infinity; // no key tap yet: the first click on the tap button must count
     this.pressHandled = false; // the pointerdown already did what the click after it would do
     this.pressSnap = null; // the undo entry of a line timed by the press still in progress
     this.warnedStorage = false;
