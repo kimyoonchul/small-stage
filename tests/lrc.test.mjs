@@ -278,6 +278,13 @@ test('every line item is returned by findActive at some time', () => {
   assert.equal(items.find((i) => i.text === `${B} / ${C}`).fillEnd, 53);
 });
 
+test('two lines 0.05 s apart stay two rows, whatever the decimals do', () => {
+  assert.ok(10.11 - 10.06 < 0.05, 'the case this is about');
+  const rows = (a, b) => buildTimeline([{ t: a, text: A }, { t: b, text: B }], 60).filter((i) => i.type === 'line').length;
+  for (let cs = 0; cs < 6000; cs++) assert.equal(rows(cs / 100, (cs + 5) / 100), 2, `${cs / 100} s`);
+  assert.equal(rows(10.06, 10.1), 1);
+});
+
 test('merged lines keep word times only when both halves have them', () => {
   const both = parseLrc('[00:10.00]<00:10.00>하나 <00:11.00>둘<00:12.00>\n[00:10.00]<00:10.00>셋 <00:11.50>넷<00:13.00>\n[00:14.00]다섯');
   const merged = firstLine(both.lines, 30);

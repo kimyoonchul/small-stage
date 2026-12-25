@@ -117,6 +117,7 @@ const state = {
   wantVideo: null,
   userShift: 0,
   firstLine: null, // when the song's first lyric line begins; the tuner value belongs to it
+  inVideoByTab: false, // the keyboard went into the video with Tab, not through a click on it
   wantDraft: false, // the link asked for this browser's draft (?draft=1)
   preview: false, // ...and the draft is what the stage shows: a preview of studio work
   sample: false,
@@ -272,10 +273,8 @@ async function showPlay(view, song, params, token) {
   if (songChanged || (view === 'stage' && cameFrom !== 'stage')) played.reset();
   state.wantDraft = view === 'stage' && params.has('draft');
   state.sample = view === 'stage' && params.has('sample');
-  if (state.preview && !state.wantDraft) {
-    state.preview = false; // the route has left the draft preview; the tuner is the visitor's again
-    paintShift();
-  }
+  if (!state.wantDraft) state.preview = false; // the route has left the draft preview
+  paintShift(); // the tuner may be the visitor's again
   paintMoreLinks(view, song);
   setTuner(false);
 
@@ -532,7 +531,7 @@ function paintStageLyrics(song, result) {
     state.userShift = savedShift(song);
   }
   paintShift();
-  if (state.preview) setTuner(false);
+  if (!tunable()) setTuner(false);
 
   showStagePanel(has ? 'lyrics' : result.failed ? 'failed' : 'empty');
   els.emptySample.href = `#/s/${song.id}?sample=1`;
@@ -804,11 +803,18 @@ function savedShift(song) {
 }
 
 /**
- * The visitor's own correction. A draft preview leaves it out: it has to show the lines exactly
- * where the studio put them, or a leftover value would be "fixed" into the draft.
+ * Are there lyrics on the stage that the visitor may tune? Not in a draft preview: it has to show the
+ * lines exactly where the studio put them, or a leftover value would be "fixed" into the draft. And
+ * not in the sample view: its lines belong to no recording, and what suits them would later move the
+ * real ones.
  */
+function tunable() {
+  return state.firstLine != null && !state.preview && !state.sample;
+}
+
+/** The visitor's own correction, in seconds. */
 function userShift() {
-  return state.preview ? 0 : state.userShift;
+  return tunable() ? state.userShift : 0;
 }
 
 function lyricShift() {
@@ -821,11 +827,11 @@ function paintShift() {
   els.shiftReset.disabled = v === 0;
   els.btnSync.classList.toggle('is-set', v !== 0);
   // Disabled, not hidden: the row of buttons keeps its shape.
-  els.btnSync.disabled = state.preview;
+  els.btnSync.disabled = !tunable();
 }
 
 function setShift(value) {
-  if (!state.song || state.preview) return;
+  if (!state.song || !tunable()) return;
   state.userShift = tidyShift(value);
   const packed = packShift(state.userShift, state.song.offset, state.firstLine);
   if (packed) store.set(shiftKey(state.song), packed);
@@ -834,7 +840,7 @@ function setShift(value) {
 }
 
 function setTuner(open) {
-  const show = open && !state.preview;
+  const show = open && tunable();
   els.tuner.hidden = !show;
   els.btnSync.setAttribute('aria-expanded', show ? 'true' : 'false');
 }

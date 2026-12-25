@@ -3022,6 +3022,10 @@ button.sheet__link {
 /* Windows contrast themes replace colours and drop gradients and shadows: the four lyric states
    would become one colour and the seek bar would lose its progress. System colours bring both back. */
 @media (forced-colors: active) {
+  .backdrop {
+    display: none; /* one plain ground under the text */
+  }
+
   .line .ch {
     color: GrayText;
   }

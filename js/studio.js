@@ -20,11 +20,13 @@ const UNDO_MAX = 100;
 const TEXT_SAVE_DELAY = 400; // ms after the last keystroke
 const CONFIRM_MIN = 500; // ms: a second press sooner than this is a double click, not an answer
 const CONFIRM_MAX = 4000;
+const BROWSING = 3500; // ms the list is left alone after the visitor has moved it
 const LOADING_AFTER = 300; // ms before "loading" is worth a line; a quicker answer shows at once
 const DOWNLOAD_KEEP = 60000; // ms: a phone may sit on its download prompt for a while
 const TIME_TAG = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/; // the same shape js/lrc.js reads
 const WORD_TAG = /<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/;
 const round2 = (v) => Math.round(v * 100) / 100;
+const tidyText = (text) => splitPlainLyrics(text).join(' '); // the way step 1 will read a line back
 
 const textKey = (id) => `draftText:${id}`; // step 1 text that has not been turned into lines yet
 const baseKey = (id) => `draftBase:${id}`; // fingerprint of the published lyrics a draft began from
@@ -94,70 +96,51 @@ function leadingTime(row) {
  * The step 1 text as a line list.
  *   every line time-tagged   an .lrc file: read as one (several stamps per line, [offset:], end markers)
  *   no time tags             plain lyrics: times come from the lines they replace
- *   a mix                    line by line: a tagged line keeps its tag, a plain line stays where it is
+ *   a mix                    the tagged lines are read as the .lrc file they are, and each plain line
+ *                            stays below the tagged line it was written under
  * @param {string} raw
  * @param {Array<{text:string,t:number|null,end:number|null}>} oldLines
  */
 export function linesFromText(raw, oldLines) {
-  const entries = [];
-  let tagged = 0;
-  let plain = 0;
-  for (const piece of String(raw ?? '').replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
-    const row = piece.trim();
-    if (!row) continue;
-    const time = leadingTime(row);
-    const text = splitPlainLyrics(row)[0] || '';
-    if (time == null) {
-      if (!text) continue; // a metadata tag
-      plain += 1;
-    } else tagged += 1;
-    entries.push({ text, time });
-  }
+  const file = parseLrc(raw);
+  const early = (Number(file.meta.offset) || 0) / 1000;
+  const timed = studioLines(file).map((l) => ({ text: l.text, t: round2(l.t), end: l.end != null ? round2(l.end) : null }));
 
-  if (tagged && !plain) {
-    const parsed = parseLrc(raw).lines;
-    if (parsed.length) {
-      return parsed.map((l) => ({ text: l.text, t: round2(l.t), end: l.end != null ? round2(l.end) : null }));
+  const out = timed.map((line) => ({ ...line, tagged: true }));
+  let above = null; // the tagged line over the row being read
+  for (const row of String(raw ?? '').split(/\r\n|\r|\n/)) {
+    const text = tidyText(row);
+    if (!text) continue; // empty, a metadata tag, or an end marker
+    const stamped = leadingTime(row.trim());
+    if (stamped != null) {
+      const t = round2(Math.max(0, stamped - early));
+      const same = out.filter((l) => l.tagged && l.t === t);
+      above = same.find((l) => l.text === text) || same[0] || above;
+      continue;
     }
+    let at = above ? out.indexOf(above) + 1 : 0;
+    while (at < out.length && !out[at].tagged) at += 1; // below the plain lines that are there already
+    out.splice(at, 0, { text, t: null, end: null, tagged: false });
   }
+  if (out.length === timed.length) return timed;
 
   const kept = reconcile(
     oldLines,
-    entries.filter((e) => e.text).map((e) => e.text),
+    out.map((l) => l.text),
   );
-  if (!tagged) return kept;
-
-  const out = [];
-  let k = 0;
-  for (const entry of entries) {
-    if (!entry.text) {
-      // "[mm:ss.xx]" on its own ends the tagged line right above it.
-      const above = out[out.length - 1];
-      if (above && above.tagged && entry.time > above.t) above.end = round2(entry.time);
-      continue;
-    }
-    const old = kept[k++];
-    if (entry.time != null) out.push({ text: entry.text, t: round2(entry.time), end: null, tagged: true });
-    else out.push({ text: entry.text, t: old.t, end: old.end, tagged: false });
-  }
-  // The list is in singing order, so a time that does not fit between its neighbours is wrong.
-  // A tag that was just typed wins over a time remembered from before the edit.
-  out.forEach((line, index) => {
-    if (line.tagged || line.t == null) return;
-    const next = out.slice(index + 1).find((l) => l.tagged);
-    if (next && line.t >= next.t) {
-      line.t = null;
-      line.end = null;
-    }
-  });
+  // The list is in singing order, so a time remembered from before the edit has to fit between
+  // its neighbours. A tag that was just typed wins over it.
   let last = -Infinity;
-  for (const line of out) {
-    if (line.t == null) continue;
-    if (line.t <= last) {
-      line.t = null;
-      line.end = null;
-    } else last = line.t;
-  }
+  out.forEach((line, i) => {
+    if (!line.tagged && kept[i].t != null) {
+      const next = out.slice(i + 1).find((l) => l.tagged);
+      if (kept[i].t > last && (!next || kept[i].t < next.t)) {
+        line.t = kept[i].t;
+        line.end = kept[i].end;
+      }
+    }
+    if (line.t != null) last = line.t;
+  });
   return out.map(({ text, t, end }) => ({ text, t, end }));
 }
 
@@ -175,12 +158,12 @@ export function fingerprint(lines) {
 
 const copyLines = (lines) => lines.map((l) => ({ text: l.text, t: l.t, end: l.end }));
 
-/** Published lyrics as studio lines, with the text tidied the way step 1 will read it back. */
-function studioLines(published) {
-  if (!published || published.failed || !Array.isArray(published.lines)) return [];
-  return published.lines
+/** Lyrics or a stored draft as studio lines, with the text tidied the way step 1 will read it back. */
+function studioLines(lyrics) {
+  if (!lyrics || lyrics.failed || !Array.isArray(lyrics.lines)) return [];
+  return lyrics.lines
     .map((l) => ({
-      text: splitPlainLyrics(l.text).join(' '),
+      text: tidyText(l.text),
       t: Number.isFinite(l.t) ? l.t : null,
       end: Number.isFinite(l.end) ? l.end : null,
     }))
@@ -217,6 +200,7 @@ export class Studio {
     this.playingRow = -1;
     this.followed = -1;
     this.arrivedAt = null; // where the player stood when the studio came on screen; null once the music has run here
+    this.browsingUntil = 0; // the visitor is looking for a line in the list
     this.publishedWords = false; // the published lyrics have a time for every word, which the studio does not keep
     this.lastKeyTap = -Infinity; // no key tap yet: the first click on the tap button must count
     this.pressHandled = false; // the pointerdown already did what the click after it would do
@@ -315,6 +299,11 @@ export class Studio {
       else if (tool.dataset.tool === 'later') this.nudge(index, 1);
     });
 
+    // The wheel, a finger, the scroll bar, the keys.
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend', 'pointerdown', 'keydown']) {
+      this.list.addEventListener(type, () => (this.browsingUntil = performance.now() + BROWSING), { passive: true });
+    }
+
     $('#shiftEarlier', this.root).addEventListener('click', () => this.shiftAll(-NUDGE));
     $('#shiftLater', this.root).addEventListener('click', () => this.shiftAll(NUDGE));
     $('#savePreview', this.root).addEventListener('click', () => this.preview());
@@ -392,7 +381,7 @@ export class Studio {
     const kept = this.unsaved && this.unsaved.id === song.id && this.unsaved.lines.length ? this.unsaved.lines : null;
     if (!kept) this.unsaved = null;
     this.hasDraft = Boolean(kept || draft);
-    const lines = kept || (draft ? draft.lines : copyLines(this.published));
+    const lines = kept || (draft ? studioLines(draft) : copyLines(this.published));
     // With the same lines as before the visitor carries on where they were: the step, the line that
     // is next, what can still be undone. They may be in the middle of it, too: a slow answer gets
     // here long after the studio is back on screen. (A draft changed in another tab, or lyrics
@@ -538,7 +527,10 @@ export class Studio {
   isPublished() {
     if (!this.hasDraft || !this.published.length) return false;
     const now = fingerprint(this.published);
-    return fingerprint(this.lines) === now || fingerprint(this.lines.filter((l) => l.t != null)) === now;
+    const timed = this.lines.filter((l) => l.t != null);
+    // A file leaves out a break that ends just where the next line begins.
+    const filed = studioLines(parseLrc(serializeLrc(timed)));
+    return [this.lines, timed, filed].some((lines) => fingerprint(lines) === now);
   }
 
   showNotice(message, canRestart = false) {
@@ -704,7 +696,13 @@ export class Studio {
     this.root.classList.toggle('is-done', done);
     this.tapLabel.textContent = done ? '끝! 저장하러 가기' : sounding ? '탭' : playing ? '잠시만요' : '재생하고 시작';
     this.tapBtn.classList.toggle('is-armed', !done && sounding);
-    this.followRow(this.watchedRow());
+    this.keepInView();
+  }
+
+  /** With lines left to time the next one is always in view. After that the list also is for looking around. */
+  keepInView() {
+    const looking = this.cursor >= this.lines.length && performance.now() < this.browsingUntil;
+    if (!looking) this.followRow(this.watchedRow());
   }
 
   /**
@@ -748,7 +746,7 @@ export class Studio {
       if (this.rows[this.playingRow]) this.rows[this.playingRow].li.classList.remove('is-playing');
       if (this.rows[playing]) this.rows[playing].li.classList.add('is-playing');
       this.playingRow = playing;
-      if (this.cursor >= this.lines.length) this.followRow(this.watchedRow());
+      if (this.cursor >= this.lines.length) this.keepInView();
     }
   }
 

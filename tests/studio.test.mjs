@@ -822,6 +822,55 @@ test('studio-7: a whole .lrc is still read as one, and one tagged line keeps its
   ]);
 });
 
+test('studio-7: a header line above an .lrc costs neither its repeated lines nor its [offset:]', () => {
+  const { linesFromText } = studioModule;
+  const BODY = '[offset:500]\n[00:10.00]made-up a\n[00:14.00][00:40.00]made-up b\n[00:17.00][00:43.00]\n[00:18.00]made-up c';
+  const read = linesFromText(BODY, []);
+  assert.deepEqual(read, [
+    { text: 'made-up a', t: 9.5, end: null },
+    { text: 'made-up b', t: 13.5, end: 16.5 },
+    { text: 'made-up c', t: 17.5, end: null },
+    { text: 'made-up b', t: 39.5, end: 42.5 },
+  ]);
+  assert.deepEqual(linesFromText(`Title - Nobody\n${BODY}\nmade-up d`, []), [
+    { text: 'Title - Nobody', t: null, end: null },
+    ...read.slice(0, 3),
+    { text: 'made-up d', t: null, end: null }, // it was written under made-up c
+    read[3],
+  ]);
+  // Two voices on one time are two lines, with a header line or without.
+  assert.deepEqual(pairs(linesFromText('Title\n[00:10.00]one\n[00:10.00]two', [])), [
+    ['Title', null],
+    ['one', 10],
+    ['two', 10],
+  ]);
+});
+
+test('studio-7: lines with double spaces keep their times when a line is added in step 1', () => {
+  const env = fresh({ texts: [], timed: 0 });
+  typeText(env.dom, '[00:10.00]one  two\n[00:14.00]three   four\n[00:18.00]five  six');
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10, 14, 18]);
+  env.studio.shiftAll(0.1);
+  env.studio.setStep('write');
+  env.studio.setStep('sync');
+  assert.equal(env.studio.history.length, 1, 'a look at step 1 is no edit: undo still works');
+  env.studio.setStep('write');
+  typeText(env.dom, `${env.dom.byId('studioText').value}\none more`);
+  env.studio.setStep('sync');
+  assert.deepEqual(times(env.studio), [10.1, 14.1, 18.1, null]);
+
+  // The same for a draft that was stored with its double spaces.
+  const song = newSong();
+  const lines = [{ text: 'one  two', t: 10, end: null }, { text: 'three  four', t: 14, end: null }];
+  const old = fresh({ song, texts: [], timed: 0, data: new Map([[`smallstage:draft:${song.id}`, JSON.stringify({ v: 1, updatedAt: 1, lines })]]) });
+  assert.deepEqual(times(old.studio), [10, 14]);
+  old.studio.setStep('write');
+  typeText(old.dom, `${old.dom.byId('studioText').value}\none more`);
+  old.studio.setStep('sync');
+  assert.deepEqual(times(old.studio), [10, 14, null]);
+});
+
 /* ---------- studio-8: drafts and the published lyrics ---------- */
 
 const PUBLISHED = '[00:10.00]made-up a\n[00:15.00]made-up  b\n[00:20.00]made-up c\n';
@@ -1193,6 +1242,46 @@ test('one\'s own file, put online and then edited further, is not called changed
   const changed = reopen(later, NEWER);
   assert.equal(changed.studio.notice.hidden, false);
   assert.match(changed.studio.noticeText.textContent, /게시된 가사가 바뀌었어요/);
+});
+
+test('a break that ends where the next line begins does not make the published file look like another one', () => {
+  const env = fresh({ texts: [], timed: 0 });
+  typeText(env.dom, '[00:10.00]made-up a\n[00:14.00]\n[00:14.00]made-up b\n[00:18.00]made-up c');
+  env.studio.setStep('sync');
+  assert.equal(env.studio.lines[0].end, 14, 'the draft keeps the mark');
+  const deployed = published(env.studio.exportText());
+  assert.equal(deployed.lines[0].end, null, 'the file has no use for it');
+  const online = reopen(env, deployed);
+  assert.equal(online.studio.notice.hidden, true);
+  online.studio.nudge(2, 1);
+  assert.equal(reopen(online, deployed).studio.notice.hidden, true, 'and the edit after it is an edit of that file');
+});
+
+test('with every line timed the list stays where the visitor scrolled it for a while', () => {
+  const env = fresh();
+  const seen = [];
+  env.studio.list.scrollTo = ({ top }) => seen.push(top);
+  env.studio.rows.forEach((row, i) => Object.assign(row.li, { offsetTop: i * 50, offsetHeight: 50 }));
+  Object.assign(env.studio.list, { clientHeight: 100, scrollHeight: 500 });
+  const play = (t) => env.studio.update(t);
+  play(21);
+  assert.equal(seen.length, 1, 'the list follows the playing line');
+  env.studio.list.fire('wheel');
+  play(26);
+  assert.equal(seen.length, 1, 'not while someone is looking for a line in it');
+  env.clock.advance(3600);
+  play(31);
+  assert.equal(seen.length, 2, 'and again when they are done');
+
+  // With a line still to time, that line comes into view whatever was scrolled before.
+  const busy = fresh({ timed: 5 });
+  const moves = [];
+  busy.studio.list.scrollTo = ({ top }) => moves.push(top);
+  busy.studio.rows.forEach((row, i) => Object.assign(row.li, { offsetTop: i * 50, offsetHeight: 50 }));
+  Object.assign(busy.studio.list, { clientHeight: 100, scrollHeight: 500 });
+  busy.studio.list.fire('wheel');
+  busy.studio.pick(8);
+  assert.equal(moves.length, 1);
 });
 
 test('a text box emptied by a slip does not take the timing with it', () => {

@@ -261,7 +261,8 @@ function mergeSameStart(sorted) {
   for (const line of sorted) {
     const text = String(line.text).trim();
     const prev = out[out.length - 1];
-    if (!prev || line.t - prev.t >= SAME_START) {
+    // The small allowance: 10.11 - 10.06 comes out a hair under 0.05.
+    if (!prev || line.t - prev.t >= SAME_START - 0.001) {
       out.push({
         t: line.t,
         end: Number.isFinite(line.end) ? line.end : null,
