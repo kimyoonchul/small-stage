@@ -1,0 +1,44 @@
+{
+  "site": {
+    "name": "작은 무대",
+    "wordmark": "small stage",
+    "tagline": "오늘은 내가 주인공",
+    "theme": "aura"
+  },
+  "songs": [
+    {
+      "id": "jageun-mudae-wi",
+      "title": "작은 무대 위",
+      "artist": "서마리",
+      "album": "작은 무대 위",
+      "released": "2026-11-27",
+      "duration": 190,
+      "shape": "square",
+      "tracks": { "mr": "FSnVb1ss_2E", "vocal": "iV8Yv3ro3mU" },
+      "credits": { "lyricist": "서마리", "composer": "서마리", "arranger": "서마리, SKINNYJOE" }
+    },
+    {
+      "id": "tat",
+      "title": "탓",
+      "artist": "나타샤",
+      "album": "열기",
+      "released": "2025-08-24",
+      "duration": 279,
+      "shape": "square",
+      "tracks": { "vocal": "tC0ugBe-QF0" },
+      "credits": { "lyricist": "김석주", "composer": "김석주, 윤병준", "arranger": "나타샤" },
+      "lrclib": 35477296
+    },
+    {
+      "id": "bulgahae",
+      "title": "불가해",
+      "artist": "나타샤",
+      "album": "열기",
+      "released": "2025-08-24",
+      "duration": 255,
+      "shape": "square",
+      "tracks": { "vocal": "mmthmsis0wQ" },
+      "credits": { "lyricist": "김석주", "composer": "김석주", "arranger": "나타샤" }
+    }
+  ]
+}

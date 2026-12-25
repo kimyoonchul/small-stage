@@ -1,0 +1,384 @@
+/**
+ * LRC parsing, serialising and timeline building.
+ * Pure functions with no DOM access: the page and the Node tests both import this file.
+ *
+ * Supported input
+ *   [mm:ss.xx]text                 line-level timestamps (one or more per line)
+ *   [mm:ss.xx]                     an empty line marks the end of the line before it
+ *   [mm:ss.xx]<mm:ss.xx>word ...   "enhanced" word-level timestamps
+ *   [ti:..] [ar:..] [offset:ms]    metadata tags
+ */
+
+const TIME_TAG = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
+const META_TAG = /^\[([A-Za-z#][A-Za-z0-9_#]*):([^\]]*)\]$/;
+const WORD_TAG = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
+
+/** A silence at least this long (seconds) is shown as an interlude. */
+export const INTERLUDE_MIN = 6;
+
+function toSeconds(min, sec, frac) {
+  const ms = frac ? Number((frac + '00').slice(0, 3)) : 0;
+  return Number(min) * 60 + Number(sec) + ms / 1000;
+}
+
+function parseWords(body, lineTime) {
+  const words = [];
+  let end = null;
+  let last = 0;
+  let current = lineTime;
+  let m;
+  WORD_TAG.lastIndex = 0;
+  while ((m = WORD_TAG.exec(body))) {
+    const chunk = body.slice(last, m.index);
+    if (chunk) words.push({ t: current, text: chunk });
+    current = toSeconds(m[1], m[2], m[3]);
+    last = m.index + m[0].length;
+  }
+  const tail = body.slice(last);
+  if (tail.trim()) words.push({ t: current, text: tail });
+  else if (words.length) end = current; // a trailing tag closes the line
+
+  while (words.length && !words[0].text.trim()) words.shift();
+  while (words.length && !words[words.length - 1].text.trim()) words.pop();
+  if (words.length) {
+    words[0].text = words[0].text.replace(/^\s+/, '');
+    words[words.length - 1].text = words[words.length - 1].text.replace(/\s+$/, '');
+  }
+  return { words, end, text: words.map((w) => w.text).join('') };
+}
+
+/**
+ * @param {string} source LRC text
+ * @returns {{meta: Record<string,string>, lines: Array<{t:number,end:number|null,text:string,words:Array<{t:number,text:string}>|null}>}}
+ */
+export function parseLrc(source) {
+  const meta = {};
+  const rows = [];
+  const ends = [];
+  const text = String(source ?? '').replace(/^\uFEFF/, '');
+
+  for (const raw of text.split(/\r\n|\r|\n/)) {
+    let line = raw.trim();
+    if (!line) continue;
+
+    const times = [];
+    let m;
+    while ((m = TIME_TAG.exec(line))) {
+      times.push(toSeconds(m[1], m[2], m[3]));
+      line = line.slice(m[0].length).replace(/^\s+/, '');
+    }
+
+    if (!times.length) {
+      const tag = META_TAG.exec(line);
+      if (tag) meta[tag[1].toLowerCase()] = tag[2].trim();
+      continue; // text without a timestamp is not part of the timeline
+    }
+
+    if (!line) {
+      ends.push(...times);
+      continue;
+    }
+
+    const hasWordTags = line.includes('<') && (WORD_TAG.lastIndex = 0, WORD_TAG.test(line));
+    times.forEach((t, k) => {
+      if (hasWordTags) {
+        const parsed = parseWords(line, t);
+        if (!parsed.text) {
+          ends.push(t);
+          return;
+        }
+        // Word times are absolute, so they only describe the first timestamp of the line.
+        rows.push({ t, end: k === 0 ? parsed.end : null, text: parsed.text, words: k === 0 ? parsed.words : null });
+      } else {
+        rows.push({ t, end: null, text: line, words: null });
+      }
+    });
+  }
+
+  // [offset:+ms] means "show the lyrics that much sooner".
+  const offset = Number(meta.offset);
+  if (Number.isFinite(offset) && offset !== 0) {
+    const shift = (t) => Math.max(0, t - offset / 1000);
+    for (const row of rows) {
+      row.t = shift(row.t);
+      if (row.end != null) row.end = shift(row.end);
+      if (row.words) row.words = row.words.map((w) => ({ t: shift(w.t), text: w.text }));
+    }
+    for (let i = 0; i < ends.length; i++) ends[i] = shift(ends[i]);
+  }
+
+  rows.sort((a, b) => a.t - b.t);
+  ends.sort((a, b) => a - b);
+
+  // An empty timestamp closes the nearest line that started before it.
+  rows.forEach((row, i) => {
+    const nextStart = i + 1 < rows.length ? rows[i + 1].t : Infinity;
+    const end = ends.find((e) => e > row.t && e <= nextStart);
+    if (end != null && (row.end == null || end < row.end)) row.end = end;
+    if (row.end != null && row.end <= row.t) row.end = null;
+  });
+
+  return { meta, lines: rows };
+}
+
+/** 83.456 -> "01:23.46" */
+export function formatTag(seconds) {
+  const cs = Math.max(0, Math.round(Number(seconds) * 100));
+  const m = Math.floor(cs / 6000);
+  const s = Math.floor((cs % 6000) / 100);
+  const c = cs % 100;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
+}
+
+/** 83.4 -> "1:23" */
+export function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+const cleanMeta = (v) => String(v).replace(/[\]\r\n]/g, ' ').trim();
+const cleanText = (v) => String(v).replace(/[\r\n]+/g, ' ').trim();
+
+/**
+ * Lines without a time are left out: an .lrc file only holds what has been synced.
+ * @param {Array<{t:number|null,end?:number|null,text:string}>} lines
+ * @param {Record<string,string>} [meta]
+ */
+export function serializeLrc(lines, meta = {}) {
+  const out = [];
+  for (const [key, value] of Object.entries(meta)) {
+    if (value != null && String(value).trim() && /^[A-Za-z#][A-Za-z0-9_#]*$/.test(key)) {
+      out.push(`[${key}:${cleanMeta(value)}]`);
+    }
+  }
+  const timed = lines
+    .filter((l) => Number.isFinite(l.t) && cleanText(l.text))
+    .slice()
+    .sort((a, b) => a.t - b.t);
+  timed.forEach((line, i) => {
+    out.push(`[${formatTag(line.t)}]${cleanText(line.text)}`);
+    const next = timed[i + 1];
+    if (Number.isFinite(line.end) && line.end > line.t && (!next || line.end < next.t - 0.005)) {
+      out.push(`[${formatTag(line.end)}]`);
+    }
+  });
+  return out.join('\n') + '\n';
+}
+
+/* ---------- text layout: which syllable is sung when ---------- */
+
+const segmenter =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter('ko', { granularity: 'grapheme' })
+    : null;
+
+export function splitGraphemes(text) {
+  if (segmenter) return Array.from(segmenter.segment(text), (s) => s.segment);
+  return Array.from(text);
+}
+
+const CJK = /^[\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+
+/** How much singing time a grapheme takes, relative to one Korean syllable. */
+function unitWeight(g) {
+  if (/^\s+$/.test(g)) return 0.4; // a breath between words
+  if (CJK.test(g)) return 1;
+  if (/^\p{N}/u.test(g)) return 1;
+  if (/^\p{L}/u.test(g)) return 0.4; // alphabets: several letters per syllable
+  return 0; // punctuation, symbols, emoji
+}
+
+/**
+ * @returns {{chars: Array<{g:string,space:boolean,word:number,cum:number}>, total:number, wordUnits:number[]|null}}
+ *   cum is the running weight up to and including that grapheme.
+ *   wordUnits[k] is the running weight at the end of timed word k (only with word timestamps).
+ */
+export function layoutLine(text, words = null) {
+  const chars = [];
+  let cum = 0;
+  let word = 0;
+  let wordUnits = null;
+
+  const push = (chunk) => {
+    for (const g of splitGraphemes(chunk)) {
+      const space = /^\s+$/.test(g);
+      if (space) {
+        if (!chars.length || chars[chars.length - 1].space) continue; // collapse runs, drop leading
+        word += 1;
+      }
+      cum += unitWeight(g);
+      chars.push({ g: space ? ' ' : g, space, word, cum });
+    }
+  };
+
+  if (words && words.length) {
+    wordUnits = [];
+    for (const w of words) {
+      push(w.text);
+      wordUnits.push(cum);
+    }
+  } else {
+    push(String(text ?? '').trim());
+  }
+  while (chars.length && chars[chars.length - 1].space) chars.pop();
+  const total = chars.length ? chars[chars.length - 1].cum : 0;
+  return { chars, total, wordUnits };
+}
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** Seconds per weight unit when a song gives us nothing better to go on. */
+const DEFAULT_PACE = 0.42;
+
+/**
+ * How fast this particular song is sung, in seconds per weight unit: the median over
+ * lines that are followed closely by another line. A ballad and a fast song differ a lot,
+ * and this is what lets us tell "still singing" from "instrumental break".
+ */
+export function estimatePace(sorted, layouts) {
+  const rates = [];
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    const room = sorted[i + 1].t - sorted[i].t;
+    const units = layouts[i].total;
+    if (units >= 3 && room > 0.5 && room <= 14) rates.push(room / units);
+  }
+  if (rates.length < 4) return DEFAULT_PACE;
+  rates.sort((a, b) => a - b);
+  const mid = rates.length >> 1;
+  const median = rates.length % 2 ? rates[mid] : (rates[mid - 1] + rates[mid]) / 2;
+  return clamp(median, 0.18, 1.2);
+}
+
+/**
+ * Turns synced lines into the list the stage plays through:
+ * lyric lines, plus "wait" items for the intro and long instrumental breaks.
+ *
+ * @param {Array<{t:number,end?:number|null,text:string,words?:Array<{t:number,text:string}>|null}>} lines
+ * @param {number} [duration] song length in seconds, if known
+ */
+export function buildTimeline(lines, duration) {
+  const songEnd = Number.isFinite(duration) && duration > 0 ? duration : null;
+  const src = (lines || [])
+    .filter((l) => l && Number.isFinite(l.t) && String(l.text ?? '').trim())
+    .slice()
+    .sort((a, b) => a.t - b.t);
+  const layouts = src.map((l) => layoutLine(l.text, l.words));
+  const pace = estimatePace(src, layouts);
+
+  const items = [];
+  let prevSungEnd = 0;
+
+  src.forEach((line, i) => {
+    const next = src[i + 1];
+    const layout = layouts[i];
+    const natural = clamp(layout.total * pace, 1.2, 16);
+    // The moment by which this line has to be over.
+    const limit = Math.max(line.t + 0.2, next ? next.t : songEnd != null ? songEnd : line.t + natural + 4);
+    const room = limit - line.t;
+
+    let fillEnd;
+    if (Number.isFinite(line.end) && line.end > line.t) {
+      fillEnd = Math.min(line.end, limit);
+    } else if (room > Math.max(INTERLUDE_MIN + 1, natural * 1.8 + 1.5)) {
+      // Far more room than the words need: the rest is an instrumental break.
+      fillEnd = line.t + Math.min(natural * 1.1 + 0.3, room - 1);
+    } else {
+      fillEnd = limit - Math.min(0.25, room * 0.1);
+    }
+    fillEnd = Math.max(fillEnd, line.t + 0.2);
+
+    // Where the fill is at which moment: one segment, or one per timed word.
+    const segs = [];
+    if (layout.wordUnits && line.words && line.words.length) {
+      let from = 0;
+      line.words.forEach((w, k) => {
+        const t0 = clamp(w.t, line.t, fillEnd);
+        const nextWord = line.words[k + 1];
+        const t1 = clamp(nextWord ? nextWord.t : fillEnd, t0, fillEnd);
+        segs.push({ t0, t1, from, to: layout.wordUnits[k] });
+        from = layout.wordUnits[k];
+      });
+    } else {
+      segs.push({ t0: line.t, t1: fillEnd, from: 0, to: layout.total });
+    }
+
+    const gapStart = i === 0 ? 0 : prevSungEnd + 0.8;
+    if (line.t - gapStart >= (i === 0 ? 4 : INTERLUDE_MIN - 0.8)) {
+      items.push({ type: 'wait', t: gapStart, end: line.t });
+    }
+    items.push({
+      type: 'line',
+      t: line.t,
+      end: limit,
+      fillEnd,
+      text: String(line.text).trim(),
+      chars: layout.chars,
+      total: layout.total,
+      segs,
+    });
+    prevSungEnd = fillEnd;
+  });
+
+  return items;
+}
+
+/** Index of the item playing at `time`, or -1 before the first one. */
+export function findActive(items, time) {
+  let lo = 0;
+  let hi = items.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (items[mid].t <= time) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
+
+/** How many weight units of a line item are sung at `time`. */
+export function filledUnits(item, time) {
+  const segs = item.segs;
+  if (!segs || !segs.length || time <= segs[0].t0) return 0;
+  for (const seg of segs) {
+    if (time < seg.t1) {
+      if (time <= seg.t0) return seg.from;
+      const span = seg.t1 - seg.t0;
+      return span > 0 ? seg.from + (seg.to - seg.from) * ((time - seg.t0) / span) : seg.to;
+    }
+  }
+  return item.total;
+}
+
+/** Number of leading graphemes of a line item that count as sung at `units`. */
+export function sungCount(item, units) {
+  const chars = item.chars;
+  if (units >= item.total) return chars.length;
+  let n = 0;
+  // A grapheme is sung once the fill has passed its start: syllables light up as they begin.
+  while (n < chars.length && (n === 0 ? 0 : chars[n - 1].cum) < units) n += 1;
+  // Zero-weight marks at the very start of a line light up with the line itself.
+  if (n === 0) while (n < chars.length && chars[n].cum === 0) n += 1;
+  return n;
+}
+
+/**
+ * Plain lyrics text -> lines for the sync tool (blank lines and stray tags dropped).
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function splitPlainLyrics(text) {
+  return String(text ?? '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r\n|\r|\n/)
+    .map((row) => {
+      let s = row.trim();
+      let m;
+      while ((m = TIME_TAG.exec(s))) s = s.slice(m[0].length).trim();
+      return s.replace(WORD_TAG, '').replace(/\s+/g, ' ').trim();
+    })
+    .filter((s) => s && !META_TAG.test(s));
+}

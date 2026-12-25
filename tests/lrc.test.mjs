@@ -1,0 +1,231 @@
+// node --test tests/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseLrc,
+  serializeLrc,
+  formatTag,
+  formatClock,
+  layoutLine,
+  buildTimeline,
+  findActive,
+  filledUnits,
+  sungCount,
+  splitPlainLyrics,
+  splitGraphemes,
+  estimatePace,
+} from '../js/lrc.js';
+
+// Placeholder lines written for these tests (not from any song).
+const A = '하나 둘 셋 넷';
+const B = '다섯 여섯 일곱';
+const C = '여덟 아홉 열';
+
+const near = (actual, expected, label) =>
+  assert.ok(Math.abs(actual - expected) < 1e-9, `${label || 'value'}: ${actual} is not ${expected}`);
+const firstLine = (lines, duration) => buildTimeline(lines, duration).find((i) => i.type === 'line');
+
+test('parses line timestamps with 1, 2 and 3 fraction digits', () => {
+  const { lines } = parseLrc(`[00:01.5]${A}\n[00:02.25]${B}\n[01:03.125]${C}\n[02:04]끝`);
+  assert.deepEqual(
+    lines.map((l) => l.t),
+    [1.5, 2.25, 63.125, 124],
+  );
+  assert.equal(lines[0].text, A);
+  assert.equal(lines[0].words, null);
+});
+
+test('accepts a colon as the fraction separator and CRLF / BOM input', () => {
+  const { lines } = parseLrc(`\uFEFF[00:10:50]${A}\r\n[00:20.00]${B}\r\n`);
+  assert.deepEqual(lines.map((l) => l.t), [10.5, 20]);
+});
+
+test('reads metadata tags and ignores untimed text', () => {
+  const { meta, lines } = parseLrc(`[ti:제목]\n[ar: 가수 ]\n[length:03:10]\n그냥 글자\n[00:05.00]${A}`);
+  assert.equal(meta.ti, '제목');
+  assert.equal(meta.ar, '가수');
+  assert.equal(meta.length, '03:10');
+  assert.equal(lines.length, 1);
+});
+
+test('repeats a line for every timestamp in front of it, sorted by time', () => {
+  const { lines } = parseLrc(`[00:30.00][00:10.00]${A}\n[00:20.00]${B}`);
+  assert.deepEqual(lines.map((l) => [l.t, l.text]), [[10, A], [20, B], [30, A]]);
+});
+
+test('an empty timestamp ends the line before it', () => {
+  const { lines } = parseLrc(`[00:10.00]${A}\n[00:14.00]\n[00:30.00]${B}\n[00:40.00]${C}`);
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].end, 14);
+  assert.equal(lines[1].end, null);
+  assert.equal(lines[2].end, null);
+});
+
+test('applies [offset] (positive = sooner) and never goes below zero', () => {
+  const { lines } = parseLrc(`[offset:500]\n[00:00.20]${A}\n[00:10.00]${B}`);
+  assert.deepEqual(lines.map((l) => l.t), [0, 9.5]);
+});
+
+test('parses enhanced word timestamps with a closing tag', () => {
+  const { lines } = parseLrc('[00:10.00]<00:10.00>하나 <00:11.00>둘 <00:12.50>셋<00:13.00>');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text, '하나 둘 셋');
+  assert.deepEqual(lines[0].words.map((w) => w.t), [10, 11, 12.5]);
+  assert.equal(lines[0].end, 13);
+});
+
+test('formatTag / formatClock', () => {
+  assert.equal(formatTag(0), '00:00.00');
+  assert.equal(formatTag(83.456), '01:23.46');
+  assert.equal(formatTag(59.999), '01:00.00');
+  assert.equal(formatTag(-3), '00:00.00');
+  assert.equal(formatClock(190.9), '3:10');
+  assert.equal(formatClock(NaN), '0:00');
+});
+
+test('serialize -> parse round trip keeps times, text and end markers', () => {
+  const src = [
+    { t: 12.34, end: null, text: A },
+    { t: 20, end: 24.5, text: B },
+    { t: 40.01, end: null, text: C },
+    { t: null, end: null, text: '아직 싱크 안 한 줄' },
+  ];
+  const text = serializeLrc(src, { ti: '제목', ar: '가수]나쁜\n값' });
+  assert.match(text, /^\[ti:제목\]\n\[ar:가수 나쁜 값\]\n/);
+  const { lines, meta } = parseLrc(text);
+  assert.equal(meta.ti, '제목');
+  assert.deepEqual(lines.map((l) => [l.t, l.end, l.text]), [[12.34, null, A], [20, 24.5, B], [40.01, null, C]]);
+});
+
+test('serialize drops an end marker that is not before the next line', () => {
+  const text = serializeLrc([
+    { t: 1, end: 5, text: A },
+    { t: 5, end: null, text: B },
+  ]);
+  assert.equal(text, `[00:01.00]${A}\n[00:05.00]${B}\n`);
+});
+
+test('layoutLine weights syllables, spaces and punctuation', () => {
+  const { chars, total } = layoutLine('가, 나!');
+  assert.deepEqual(chars.map((c) => c.g), ['가', ',', ' ', '나', '!']);
+  [1, 1, 1.4, 2.4, 2.4].forEach((v, i) => near(chars[i].cum, v, `cum[${i}]`));
+  near(total, 2.4);
+  assert.deepEqual(chars.map((c) => c.word), [0, 0, 1, 1, 1]);
+});
+
+test('layoutLine collapses whitespace and trims', () => {
+  const { chars } = layoutLine('  가   나  ');
+  assert.deepEqual(chars.map((c) => c.g), ['가', ' ', '나']);
+});
+
+test('graphemes keep emoji and combined characters whole', () => {
+  assert.deepEqual(splitGraphemes('가👩‍🎤a'), ['가', '👩‍🎤', 'a']);
+});
+
+test('timeline adds an intro wait and marks a long break as an interlude', () => {
+  const lines = [
+    { t: 12, text: A },
+    { t: 16, text: B },
+    { t: 20, text: C },
+    { t: 24, text: A },
+    { t: 28, text: B },
+    { t: 60, text: C }, // 32 s after the previous line: an instrumental break
+    { t: 64, text: A },
+  ];
+  const items = buildTimeline(lines, 80);
+  const kinds = items.map((i) => i.type);
+  assert.deepEqual(kinds, ['wait', 'line', 'line', 'line', 'line', 'line', 'wait', 'line', 'line']);
+  assert.equal(items[0].t, 0);
+  assert.equal(items[0].end, 12);
+  const lineBeforeBreak = items[5];
+  const wait = items[6];
+  assert.ok(lineBeforeBreak.fillEnd < 40, 'the fill ends long before the next line');
+  assert.ok(wait.t > lineBeforeBreak.fillEnd && wait.t < 45);
+  assert.equal(wait.end, 60);
+  // Ordinary lines fill until just before the next one.
+  assert.ok(items[1].fillEnd > 15.5 && items[1].fillEnd < 16);
+  // Items stay sorted by start time.
+  for (let i = 1; i < items.length; i++) assert.ok(items[i].t >= items[i - 1].t);
+});
+
+test('timeline honours explicit end markers', () => {
+  const items = buildTimeline([{ t: 10, end: 13, text: A }, { t: 30, text: B }], 60);
+  const first = items.find((i) => i.type === 'line');
+  assert.equal(first.fillEnd, 13);
+  assert.ok(items.some((i) => i.type === 'wait' && i.end === 30));
+});
+
+test('no intro wait when the first line starts right away', () => {
+  const items = buildTimeline([{ t: 1.5, text: A }, { t: 6, text: B }], 30);
+  assert.equal(items[0].type, 'line');
+});
+
+test('findActive returns -1 before the first item and the last started item after', () => {
+  const items = buildTimeline([{ t: 2, text: A }, { t: 6, text: B }, { t: 10, text: C }], 20);
+  assert.equal(findActive(items, 0), -1);
+  assert.equal(findActive(items, 2), 0);
+  assert.equal(findActive(items, 5.99), 0);
+  assert.equal(findActive(items, 6), 1);
+  assert.equal(findActive(items, 999), 2);
+  assert.equal(findActive([], 5), -1);
+});
+
+test('filledUnits moves linearly through a line and clamps at both ends', () => {
+  const item = firstLine([{ t: 10, end: 14, text: '가나다라' }], 60);
+  assert.equal(item.total, 4);
+  assert.equal(filledUnits(item, 9), 0);
+  assert.equal(filledUnits(item, 10), 0);
+  near(filledUnits(item, 12), 2);
+  assert.equal(filledUnits(item, 14), 4);
+  assert.equal(filledUnits(item, 99), 4);
+});
+
+test('sungCount lights a syllable when it starts, and everything at the end', () => {
+  const item = firstLine([{ t: 10, end: 14, text: '가나, 다' }], 60);
+  // chars: 가 나 , ␠ 다  -> cum 1 2 2 2.4 3.4
+  assert.equal(sungCount(item, 0), 0);
+  assert.equal(sungCount(item, 0.01), 1);
+  assert.equal(sungCount(item, 1), 1);
+  assert.equal(sungCount(item, 1.01), 2);
+  assert.equal(sungCount(item, 2.01), 4); // the comma and the space follow at once
+  assert.equal(sungCount(item, 2.5), 5);
+  assert.equal(sungCount(item, item.total), item.chars.length);
+});
+
+test('word timestamps drive the fill word by word', () => {
+  const { lines } = parseLrc('[00:10.00]<00:10.00>가나 <00:12.00>다라<00:13.00>');
+  const item = buildTimeline(lines, 60).find((i) => i.type === 'line');
+  assert.equal(item.segs.length, 2);
+  // First word (2 syllables + the space) takes 10 -> 12, the second 12 -> 13.
+  near(filledUnits(item, 11), 1.2);
+  near(filledUnits(item, 12), 2.4);
+  near(filledUnits(item, 12.5), 3.4);
+  near(filledUnits(item, 13), 4.4);
+});
+
+test('estimatePace falls back to a default for very short songs', () => {
+  const lines = [{ t: 0, text: A }, { t: 4, text: B }];
+  const pace = estimatePace(lines, lines.map((l) => layoutLine(l.text)));
+  assert.equal(pace, 0.42);
+});
+
+test('splitPlainLyrics drops blanks, tags and stray timestamps', () => {
+  const rows = splitPlainLyrics(`\n[ti:제목]\n  ${A}  \n\n[00:12.00]${B}\n<00:01.00>${C}\n`);
+  assert.deepEqual(rows, [A, B, C]);
+});
+
+test('timeline ignores untimed and empty lines and survives duplicates', () => {
+  const items = buildTimeline(
+    [
+      { t: null, text: A },
+      { t: 5, text: '   ' },
+      { t: 5, text: A },
+      { t: 5, text: B },
+      { t: 9, text: C },
+    ],
+    20,
+  );
+  const sung = items.filter((i) => i.type === 'line');
+  assert.deepEqual(sung.map((i) => i.text), [A, B, C]);
+  for (const item of sung) assert.ok(item.fillEnd > item.t);
+});

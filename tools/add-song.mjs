@@ -1,0 +1,296 @@
+#!/usr/bin/env node
+// Add a YouTube video to data/songs.json.
+//
+//   node tools/add-song.mjs <youtube url or id> [options]
+//
+//   --mr <url>       an instrumental version of the same song (same length), offered as "MR"
+//   --id <slug>      id used in links and for lyrics/<id>.lrc (default: from the title, else the video id)
+//   --lrclib <id>    use this LRCLIB record for the lyrics (when the automatic lookup misses it)
+//   --title <text>   override the title
+//   --artist <text>  override the artist
+//   --dry-run        show the entry without writing it
+//
+// It reads the title, artist, length and credits from YouTube, and asks LRCLIB (an open
+// lyrics database) whether synced lyrics already exist. If they do, the song works at once;
+// if not, time the lyrics in the site's sync studio and put the file in lyrics/.
+// Releases are sometimes filed on LRCLIB under an English title; search lrclib.net by hand
+// and pass the record number with --lrclib when that happens.
+import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const REGISTRY = fileURLToPath(new URL('../data/songs.json', import.meta.url));
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const SONG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/** "https://youtu.be/abc...", a watch / embed / shorts / music URL, or a bare id -> the 11-character id. */
+export function videoIdFrom(input) {
+  const value = String(input ?? '').trim();
+  if (VIDEO_ID.test(value)) return value;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^(www|m|music)\./, '');
+  let id = null;
+  if (host === 'youtu.be') id = url.pathname.split('/')[1];
+  else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+    if (url.pathname === '/watch') id = url.searchParams.get('v');
+    else {
+      const m = url.pathname.match(/^\/(?:embed|shorts|live|v)\/([^/?#]+)/);
+      if (m) id = m[1];
+    }
+  }
+  return id && VIDEO_ID.test(id) ? id : null;
+}
+
+/** Latin titles become a slug; anything else falls back to the caller's default. */
+export function slugify(text) {
+  const slug = String(text ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+  return slug.length >= 2 ? slug : '';
+}
+
+const INSTRUMENTAL = /\s*[\[(（]?\s*(?:instrumental|inst\.?|mr|off\s*vocal|karaoke(?:\s*ver(?:sion|\.)?)?|반주)\s*[\])）]?\s*$/i;
+
+/** "Song Instrumental" -> { title: "Song", instrumental: true } */
+export function splitInstrumental(title) {
+  const text = String(title ?? '').trim();
+  if (INSTRUMENTAL.test(text)) return { title: text.replace(INSTRUMENTAL, '').trim() || text, instrumental: true };
+  return { title: text, instrumental: false };
+}
+
+/**
+ * YouTube writes the credits of auto-generated "Topic" videos in a fixed layout:
+ *   Provided to YouTube by <distributor>
+ *   <title> · <artist> [· <artist>]
+ *   <album>
+ *   ℗ <label>
+ *   Released on: 2025-08-24
+ *   Lyricist: ... / Composer: ... / Arranger: ...
+ */
+export function parseTopicDescription(description) {
+  const text = String(description ?? '');
+  if (!/^Provided to YouTube by /m.test(text)) return null;
+  const blocks = text
+    .split(/\n\s*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const out = { title: '', artist: '', album: '', released: '', credits: {} };
+  const head = blocks[1] || '';
+  if (head.includes(' · ')) {
+    const parts = head.split(' · ').map((p) => p.trim());
+    out.title = parts[0];
+    out.artist = parts.slice(1).join(', ');
+  }
+  if (blocks[2] && !/^[℗©]/.test(blocks[2])) out.album = blocks[2];
+  const released = text.match(/^Released on:\s*(\d{4}-\d{2}-\d{2})/m);
+  if (released) out.released = released[1];
+  const roles = { lyricist: /^(?:Lyricist|Writer):\s*(.+)$/gm, composer: /^Composer:\s*(.+)$/gm, arranger: /^Arranger:\s*(.+)$/gm };
+  for (const [role, pattern] of Object.entries(roles)) {
+    const names = [...text.matchAll(pattern)].map((m) => m[1].trim());
+    if (names.length) out.credits[role] = [...new Set(names)].join(', ');
+  }
+  return out;
+}
+
+async function getJson(url) {
+  const res = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.8' } });
+  return { ok: res.ok, status: res.status, data: res.ok ? await res.json() : null };
+}
+
+async function lookUpVideo(id) {
+  const oembed = await getJson(
+    `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`,
+  );
+  if (!oembed.ok) {
+    const why =
+      oembed.status === 401 || oembed.status === 403
+        ? '이 영상은 다른 사이트에서 재생(퍼가기)할 수 없게 설정돼 있어요.'
+        : oembed.status === 404
+          ? '영상을 찾을 수 없어요. 주소를 다시 확인해 주세요.'
+          : `YouTube가 ${oembed.status} 응답을 돌려줬어요.`;
+    throw new Error(why);
+  }
+  const info = { id, title: oembed.data.title || '', author: oembed.data.author_name || '', duration: 0, description: '', embeddable: true };
+
+  // The watch page has the length and the description; treat it as best effort.
+  try {
+    const res = await fetch(`https://www.youtube.com/watch?v=${id}`, {
+      headers: { 'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.8' },
+    });
+    const html = await res.text();
+    const length = html.match(/"lengthSeconds":"(\d+)"/);
+    if (length) info.duration = Number(length[1]);
+    const desc = html.match(/"shortDescription":"((?:[^"\\]|\\.)*)"/);
+    if (desc) info.description = JSON.parse(`"${desc[1]}"`);
+    const embed = html.match(/"playableInEmbed":(true|false)/);
+    if (embed) info.embeddable = embed[1] === 'true';
+  } catch {
+    /* keep what oEmbed gave us */
+  }
+  return info;
+}
+
+/** Does this LRCLIB record exist, with timed lyrics? Returns a short description or null. */
+async function checkLrclibRecord(id) {
+  try {
+    const res = await getJson(`https://lrclib.net/api/get/${id}`);
+    if (!res.ok || !res.data || !res.data.syncedLyrics) return null;
+    return { id: res.data.id, trackName: res.data.trackName, artistName: res.data.artistName, duration: res.data.duration };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The registry is edited by hand too, so keep it compact: one line per small object
+ * ("tracks", "credits"), one property per line otherwise.
+ */
+export function formatRegistry(registry) {
+  const inline = (value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? `{ ${Object.entries(value)
+          .map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`)
+          .join(', ')} }`
+      : JSON.stringify(value);
+  const song = (entry) =>
+    `    {\n${Object.entries(entry)
+      .map(([k, v]) => `      ${JSON.stringify(k)}: ${inline(v)}`)
+      .join(',\n')}\n    }`;
+  const { songs = [], ...rest } = registry;
+  const head = Object.entries(rest).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v, null, 2).replace(/\n/g, '\n  ')}`);
+  const body = `  "songs": [\n${songs.map(song).join(',\n')}\n  ]`;
+  return `{\n${[...head, body].join(',\n')}\n}\n`;
+}
+
+/** Synced lyrics on LRCLIB for this track, if any: returns the LRCLIB track id or null. */
+async function findOnLrclib({ title, artist, duration }) {
+  const q = (params) => new URLSearchParams(params).toString();
+  try {
+    if (duration) {
+      const exact = await getJson(`https://lrclib.net/api/get?${q({ track_name: title, artist_name: artist, duration: String(duration) })}`);
+      if (exact.ok && exact.data && exact.data.syncedLyrics) return exact.data.id;
+    }
+    const search = await getJson(`https://lrclib.net/api/search?${q({ track_name: title, artist_name: artist })}`);
+    if (search.ok && Array.isArray(search.data)) {
+      const hit = search.data.find((r) => r.syncedLyrics && (!duration || Math.abs(r.duration - duration) <= 2));
+      if (hit) return hit.id;
+    }
+  } catch {
+    /* offline or blocked: the song still works, just without ready-made lyrics */
+  }
+  return null;
+}
+
+function parseArgs(argv) {
+  const args = { urls: [], flags: {} };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--dry-run') args.flags.dryRun = true;
+    else if (a === '--help' || a === '-h') args.flags.help = true;
+    else if (a.startsWith('--')) {
+      const value = argv[++i];
+      if (value === undefined) throw new Error(`${a} 뒤에 값이 필요해요.`);
+      args.flags[a.slice(2)] = value;
+    } else args.urls.push(a);
+  }
+  return args;
+}
+
+async function main() {
+  const { urls, flags } = parseArgs(process.argv.slice(2));
+  if (flags.help || urls.length !== 1) {
+    console.log('사용법: node tools/add-song.mjs <유튜브 주소> [--mr <반주 영상 주소>] [--id <영문 id>] [--title 제목] [--artist 가수] [--lrclib <번호>] [--dry-run]');
+    process.exit(flags.help ? 0 : 1);
+  }
+
+  const mainId = videoIdFrom(urls[0]);
+  if (!mainId) throw new Error('유튜브 주소(또는 11자리 영상 id)를 알아보지 못했어요.');
+  const mrId = flags.mr ? videoIdFrom(flags.mr) : null;
+  if (flags.mr && !mrId) throw new Error('--mr 뒤의 주소를 알아보지 못했어요.');
+
+  const video = await lookUpVideo(mainId);
+  if (!video.embeddable) throw new Error('이 영상은 다른 사이트에서 재생(퍼가기)할 수 없게 설정돼 있어요.');
+  const mrVideo = mrId ? await lookUpVideo(mrId) : null;
+  if (mrVideo && !mrVideo.embeddable) throw new Error('--mr 영상은 다른 사이트에서 재생할 수 없게 설정돼 있어요.');
+
+  const topic = parseTopicDescription(video.description);
+  const isTopic = / - Topic$/.test(video.author) || Boolean(topic);
+  const named = splitInstrumental((topic && topic.title) || video.title);
+  const title = flags.title || named.title;
+  const artist = flags.artist || (topic && topic.artist) || video.author.replace(/ - Topic$/, '');
+
+  const tracks = {};
+  if (mrVideo) {
+    tracks.mr = mrVideo.id;
+    tracks.vocal = video.id;
+  } else if (named.instrumental) tracks.mr = video.id;
+  else tracks.vocal = video.id;
+
+  if (mrVideo && video.duration && mrVideo.duration && Math.abs(video.duration - mrVideo.duration) > 2) {
+    console.warn(`! 두 영상의 길이가 달라요 (${video.duration}초 / ${mrVideo.duration}초). 가사 싱크가 한쪽에서 어긋날 수 있어요.`);
+  }
+
+  let id = flags.id || slugify(title) || video.id;
+  if (!SONG_ID.test(id)) id = `s${id}`.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
+
+  const entry = { id, title, artist };
+  if (topic && topic.album) entry.album = topic.album;
+  if (topic && topic.released) entry.released = topic.released;
+  if (video.duration) entry.duration = video.duration;
+  if (isTopic) entry.shape = 'square';
+  entry.tracks = tracks;
+  if (topic && Object.keys(topic.credits).length) entry.credits = topic.credits;
+
+  let lrclib = null;
+  if (flags.lrclib !== undefined) {
+    const wanted = Number(flags.lrclib);
+    const record = Number.isInteger(wanted) && wanted > 0 ? await checkLrclibRecord(wanted) : null;
+    if (!record) throw new Error(`LRCLIB ${flags.lrclib} 번 기록을 찾지 못했거나, 싱크 가사가 들어 있지 않아요.`);
+    if (video.duration && Math.abs(record.duration - video.duration) > 2) {
+      console.warn(`! LRCLIB 기록의 길이(${record.duration}초)가 영상(${video.duration}초)과 달라요. 다른 버전일 수 있어요.`);
+    }
+    lrclib = record.id;
+  } else {
+    lrclib = await findOnLrclib({ title, artist, duration: video.duration });
+  }
+  if (lrclib) entry.lrclib = lrclib;
+
+  const registry = JSON.parse(await readFile(REGISTRY, 'utf8'));
+  if (!Array.isArray(registry.songs)) registry.songs = [];
+  const clash = registry.songs.find(
+    (s) => s.id === id || Object.values(s.tracks || {}).some((v) => v === video.id || (mrVideo && v === mrVideo.id)),
+  );
+  if (clash) throw new Error(`이미 목록에 있어요: "${clash.title}" (id: ${clash.id}). 다른 id를 쓰려면 --id 를 붙여 주세요.`);
+
+  console.log(JSON.stringify(entry, null, 2));
+  if (flags.dryRun) {
+    console.log('\n(--dry-run: 파일은 바꾸지 않았어요)');
+    return;
+  }
+  registry.songs.push(entry);
+  await writeFile(REGISTRY, formatRegistry(registry), 'utf8');
+
+  console.log(`\n"${title}" 을(를) 목록에 넣었어요.`);
+  console.log(
+    lrclib
+      ? '싱크 가사가 LRCLIB에 있어서 바로 부를 수 있어요.'
+      : `공개된 싱크 가사는 찾지 못했어요. 사이트에서 #/studio/${id} 를 열어 싱크를 맞추고, 저장한 파일을 lyrics/${id}.lrc 로 넣어 주세요.\n(영어 제목으로 올라가 있을 수도 있어요. lrclib.net 에서 찾으면 --lrclib <번호> 로 연결할 수 있어요.)`,
+  );
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    console.error(`오류: ${err.message}`);
+    process.exit(1);
+  });
+}

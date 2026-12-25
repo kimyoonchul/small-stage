@@ -1,0 +1,237 @@
+/**
+ * The song registry (data/songs.json) and where each song's lyrics come from.
+ *
+ * Lyrics are looked up in this order:
+ *   1. lyrics/<song id>.lrc   a file published with the site
+ *   2. LRCLIB                 only when the registry entry names an LRCLIB track id
+ *   3. this browser's draft   work in progress from the sync studio (this device only)
+ */
+import { parseLrc } from './lrc.js';
+import { store } from './store.js';
+
+const SONG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const LRCLIB_TTL = 7 * 24 * 60 * 60 * 1000;
+
+const SITE_DEFAULTS = { name: '작은 무대', wordmark: 'small stage', tagline: '', theme: '' };
+
+const text = (v) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
+
+function normalizeSong(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = text(raw.id);
+  if (!SONG_ID.test(id)) return null;
+
+  const tracks = {};
+  for (const kind of ['mr', 'vocal']) {
+    const video = raw.tracks && raw.tracks[kind];
+    if (typeof video === 'string' && VIDEO_ID.test(video)) tracks[kind] = video;
+  }
+  if (!tracks.mr && !tracks.vocal) return null;
+
+  const credits = {};
+  if (raw.credits && typeof raw.credits === 'object') {
+    for (const key of ['lyricist', 'composer', 'arranger']) {
+      if (text(raw.credits[key])) credits[key] = text(raw.credits[key]);
+    }
+  }
+
+  const duration = Number(raw.duration);
+  const offset = Number(raw.offset);
+  return {
+    id,
+    title: text(raw.title) || id,
+    artist: text(raw.artist),
+    album: text(raw.album),
+    released: text(raw.released),
+    duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+    // "square" for 1:1 album-art videos (YouTube "Topic" uploads), "wide" for ordinary 16:9 videos
+    shape: raw.shape === 'square' ? 'square' : 'wide',
+    tracks,
+    credits,
+    offset: Number.isFinite(offset) ? offset : 0,
+    lrclib: Number.isInteger(raw.lrclib) && raw.lrclib > 0 ? raw.lrclib : null,
+  };
+}
+
+export async function loadRegistry(url = 'data/songs.json') {
+  const res = await fetch(url, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`songs.json: HTTP ${res.status}`);
+  const raw = await res.json();
+  const songs = [];
+  const seen = new Set();
+  for (const entry of Array.isArray(raw && raw.songs) ? raw.songs : []) {
+    const song = normalizeSong(entry);
+    if (!song || seen.has(song.id)) {
+      console.warn('[small stage] songs.json: skipped an entry', entry);
+      continue;
+    }
+    seen.add(song.id);
+    songs.push(song);
+  }
+  const site = { ...SITE_DEFAULTS };
+  if (raw && raw.site && typeof raw.site === 'object') {
+    for (const key of Object.keys(SITE_DEFAULTS)) if (text(raw.site[key])) site[key] = text(raw.site[key]);
+  }
+  return { site, songs };
+}
+
+/** The video a song starts with: the instrumental when there is one. */
+export function defaultTrack(song) {
+  return song.tracks.mr ? 'mr' : 'vocal';
+}
+
+export function primaryVideo(song) {
+  return song.tracks.vocal || song.tracks.mr;
+}
+
+/** YouTube thumbnail of a video. "mq" is 320x180 (16:9, no bars); "max" may not exist for every video. */
+export function coverUrl(videoId, size = 'mq') {
+  const file = size === 'max' ? 'maxresdefault' : size === 'sd' ? 'sddefault' : 'mqdefault';
+  return `https://i.ytimg.com/vi/${videoId}/${file}.jpg`;
+}
+
+export function lyricsPath(song) {
+  return `lyrics/${song.id}.lrc`;
+}
+
+/* ---------- drafts (sync studio work in progress, this browser only) ---------- */
+
+const draftKey = (id) => `draft:${id}`;
+
+/** @returns {{lines: Array<{text:string,t:number|null,end:number|null}>, updatedAt:number}|null} */
+export function loadDraft(songId) {
+  const saved = store.get(draftKey(songId));
+  if (!saved || !Array.isArray(saved.lines)) return null;
+  const lines = saved.lines
+    .filter((l) => l && typeof l.text === 'string' && l.text.trim())
+    .map((l) => ({
+      text: l.text.trim(),
+      t: Number.isFinite(l.t) ? l.t : null,
+      end: Number.isFinite(l.end) ? l.end : null,
+    }));
+  return lines.length ? { lines, updatedAt: Number(saved.updatedAt) || 0 } : null;
+}
+
+export function saveDraft(songId, lines) {
+  return store.set(draftKey(songId), {
+    v: 1,
+    updatedAt: Date.now(),
+    lines: lines.map((l) => ({ text: l.text, t: Number.isFinite(l.t) ? l.t : null, end: Number.isFinite(l.end) ? l.end : null })),
+  });
+}
+
+export function clearDraft(songId) {
+  store.remove(draftKey(songId));
+}
+
+/* ---------- lyric sources ---------- */
+
+async function fetchText(url, timeoutMs = 8000) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, { cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined });
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function fromFile(song) {
+  const body = await fetchText(lyricsPath(song));
+  if (!body) return null;
+  const parsed = parseLrc(body);
+  return parsed.lines.length ? { source: 'file', ...parsed } : null;
+}
+
+async function fromLrclib(song) {
+  if (!song.lrclib) return null;
+  const key = `lrclib:${song.lrclib}`;
+  const cached = store.get(key);
+  let kept = null;
+  if (cached && typeof cached.lrc === 'string') {
+    const parsed = parseLrc(cached.lrc);
+    if (parsed.lines.length) kept = { source: 'lrclib', ...parsed };
+  }
+  if (kept && Date.now() - (Number(cached.at) || 0) < LRCLIB_TTL) return kept;
+
+  const body = await fetchText(`https://lrclib.net/api/get/${song.lrclib}`);
+  if (body) {
+    try {
+      const data = JSON.parse(body);
+      const parsed = typeof data.syncedLyrics === 'string' ? parseLrc(data.syncedLyrics) : null;
+      if (parsed && parsed.lines.length) {
+        store.set(key, { at: Date.now(), lrc: data.syncedLyrics });
+        return { source: 'lrclib', ...parsed };
+      }
+    } catch {
+      /* not JSON: treat as unreachable */
+    }
+  }
+  return kept; // an old copy beats nothing when LRCLIB cannot be reached
+}
+
+function fromDraft(song) {
+  const draft = loadDraft(song.id);
+  if (!draft) return null;
+  const lines = draft.lines.filter((l) => l.t != null).map((l) => ({ t: l.t, end: l.end, text: l.text, words: null }));
+  return lines.length ? { source: 'draft', meta: {}, lines } : null;
+}
+
+/**
+ * @returns {Promise<{source:'file'|'lrclib'|'draft'|null, meta:object, lines:Array}>}
+ */
+export async function loadLyrics(song, { preferDraft = false } = {}) {
+  if (preferDraft) {
+    const draft = fromDraft(song);
+    if (draft) return draft;
+  }
+  return (await fromFile(song)) || (await fromLrclib(song)) || fromDraft(song) || { source: null, meta: {}, lines: [] };
+}
+
+/** Lyrics every visitor sees (the published file, or LRCLIB), ignoring this browser's draft. */
+export async function loadPublishedLyrics(song) {
+  return (await fromFile(song)) || (await fromLrclib(song)) || null;
+}
+
+/** Does this song have lyrics that every visitor can see? Used for the badge on the song list. */
+export async function hasPublishedLyrics(song) {
+  if (song.lrclib) return true;
+  return Boolean(await fromFile(song));
+}
+
+/**
+ * Placeholder lines that explain the lyric view, timed to fit any song.
+ * Used to preview the stage before real lyrics exist.
+ */
+export function sampleLyrics(duration) {
+  const rows = [
+    '여기에 가사가 한 줄씩 나타나요',
+    '지금 부를 줄은 크게, 또렷하게',
+    '노래에 맞춰 글자가 차오르고',
+    '지나간 줄은 조용히 물러나요',
+    '간주에는 점 세 개가 기다려 주고',
+    '다시 시작할 땐 살짝 알려 줘요',
+    '줄을 누르면 그 자리로 건너뛰고',
+    '싱크가 어긋나면 살짝 밀고 당겨요',
+    '이건 자리를 채워 둔 예시 문장',
+    '진짜 가사는 싱크 스튜디오에서',
+    '붙여 넣고, 박자에 맞춰 톡톡',
+    '그럼 오늘의 무대가 완성돼요',
+  ];
+  const total = Number.isFinite(duration) && duration > 60 ? duration : 180;
+  const start = 8;
+  const step = 4.6;
+  const breakAfter = 6;
+  const breakLength = Math.min(16, Math.max(9, total * 0.08));
+  return rows.map((textRow, i) => ({
+    t: start + i * step + (i >= breakAfter ? breakLength : 0),
+    end: null,
+    text: textRow,
+    words: null,
+  }));
+}

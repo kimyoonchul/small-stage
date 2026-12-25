@@ -1,0 +1,326 @@
+/*
+ * small stage: theme presets.
+ * A theme is a block of custom properties under [data-theme="id"]. The attribute sits on
+ * <html> for the whole page and on each swatch in the theme picker, so a swatch is drawn
+ * with its own theme's values. js/themes.js lists the themes and loads their fonts.
+ */
+
+:root {
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif;
+  --font-body: var(--font-sans);
+  --font-display: var(--font-sans);
+  --font-lyric: var(--font-sans);
+
+  --lyric-size: clamp(1.6rem, 6.7vw, 2.05rem);
+  --lyric-weight: 700;
+  --lyric-leading: 1.34;
+  --lyric-tracking: -0.028em;
+  --lyric-align: left;
+  --lyric-flex: flex-start;
+  --lyric-origin: left center;
+  --lyric-rest-scale: 0.94;
+
+  --radius-card: 24px;
+  --radius-btn: 999px;
+  --radius-cover: 14px;
+}
+
+@media (min-width: 960px) {
+  :root {
+    --lyric-size: clamp(2rem, 1.1rem + 1.9vw, 3.1rem);
+  }
+}
+
+/* ---------- 오로라 : aura ---------- */
+
+[data-theme='aura'] {
+  --scheme: light;
+  --bg: #f4ede8;
+  --bg-layers: radial-gradient(62% 48% at 10% 6%, #ffd8c9 0%, rgba(255, 216, 201, 0) 70%),
+    radial-gradient(56% 44% at 94% 16%, #dccfff 0%, rgba(220, 207, 255, 0) 72%),
+    radial-gradient(70% 52% at 82% 98%, #ffcfe0 0%, rgba(255, 207, 224, 0) 70%),
+    radial-gradient(60% 48% at 4% 94%, #cde3ff 0%, rgba(205, 227, 255, 0) 70%);
+  --cover-opacity: 0.5;
+  --cover-blur: 64px;
+  --cover-saturate: 1.5;
+  --cover-blend: normal;
+  --wash: linear-gradient(180deg, rgba(249, 243, 239, 0.5), rgba(249, 243, 239, 0.74));
+  --grain: 0.3;
+  --grain-blend: soft-light;
+
+  --surface: rgba(255, 255, 255, 0.5);
+  --surface-2: rgba(255, 255, 255, 0.46);
+  --surface-hover: rgba(255, 255, 255, 0.74);
+  --sheet: #fbf7f4;
+  --glass: blur(22px) saturate(1.5);
+  --line: rgba(58, 40, 78, 0.1);
+  --line-strong: rgba(58, 40, 78, 0.2);
+  --hover: rgba(58, 40, 78, 0.07);
+
+  --text: #231c2b;
+  --text-2: #655a71;
+  --text-3: #8d8299;
+
+  --accent: #231c2b;
+  --on-accent: #fffaf6;
+  --accent-soft: rgba(122, 88, 240, 0.14);
+  --accent-ink: #5b3fd0;
+  --seek: #231c2b;
+  --focus: #5b3fd0;
+
+  --lyric-sung: #231c2b;
+  --lyric-active: rgba(35, 28, 43, 0.36);
+  --lyric-next: rgba(35, 28, 43, 0.3);
+  --lyric-past: rgba(35, 28, 43, 0.2);
+  --glow: none;
+  --lyric-weight: 800;
+
+  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
+  --wordmark-style: italic;
+  --wordmark-size: 1.55rem;
+  --wordmark-tracking: -0.01em;
+  --font-eyebrow: 'Instrument Serif', 'Times New Roman', serif;
+  --eyebrow-style: italic;
+  --eyebrow-size: 0.9375rem;
+  --eyebrow-weight: 400;
+  --eyebrow-tracking: 0.01em;
+  --eyebrow-case: none;
+  --display-weight: 700;
+  --display-tracking: -0.04em;
+
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 18px 40px -26px rgba(70, 40, 110, 0.35);
+  --shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 26px 50px -26px rgba(70, 40, 110, 0.45);
+  --shadow-player: 0 24px 50px -24px rgba(60, 30, 100, 0.5);
+  --shadow-accent: 0 14px 28px -14px rgba(35, 28, 43, 0.6);
+  --shadow-cover: 0 8px 18px -10px rgba(60, 30, 100, 0.5);
+
+  --ticket-bg: #fffaf6;
+  --ticket-text: #231c2b;
+  --ticket-muted: #8d8299;
+  --ticket-line: rgba(58, 40, 78, 0.16);
+  --ticket-accent: #5b3fd0;
+  --scrim: rgba(40, 28, 56, 0.36);
+  --scrim-strong: rgba(40, 28, 56, 0.56);
+  --toast-bg: #231c2b;
+  --toast-text: #fffaf6;
+}
+
+/* ---------- 에디토리얼 : editorial ---------- */
+
+[data-theme='editorial'] {
+  --scheme: light;
+  --bg: #f3eee4;
+  --bg-layers: none;
+  --cover-opacity: 0.16;
+  --cover-blur: 80px;
+  --cover-saturate: 1.1;
+  --cover-blend: multiply;
+  --wash: none;
+  --grain: 0.42;
+  --grain-blend: multiply;
+
+  --surface: transparent;
+  --surface-2: rgba(31, 27, 22, 0.05);
+  --surface-hover: rgba(31, 27, 22, 0.04);
+  --sheet: #f8f4ec;
+  --glass: none;
+  --line: rgba(31, 27, 22, 0.16);
+  --line-strong: rgba(31, 27, 22, 0.34);
+  --hover: rgba(31, 27, 22, 0.07);
+
+  --text: #1f1b16;
+  --text-2: #5f574c;
+  --text-3: #8a8073;
+
+  --accent: #1f1b16;
+  --on-accent: #f8f4ec;
+  --accent-soft: rgba(176, 62, 38, 0.12);
+  --accent-ink: #a8391f;
+  --seek: #a8391f;
+  --focus: #a8391f;
+
+  --lyric-sung: #a8391f;
+  --lyric-active: #1f1b16;
+  --lyric-next: rgba(31, 27, 22, 0.42);
+  --lyric-past: rgba(31, 27, 22, 0.24);
+  --glow: none;
+
+  --font-display: 'Gowun Batang', 'Noto Serif KR', 'Apple SD Gothic Neo', serif;
+  --font-lyric: 'Gowun Batang', 'Noto Serif KR', 'Apple SD Gothic Neo', serif;
+  --lyric-weight: 700;
+  --lyric-tracking: -0.035em;
+  --lyric-leading: 1.42;
+  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
+  --wordmark-style: normal;
+  --wordmark-size: 1.6rem;
+  --eyebrow-tracking: 0.2em;
+  --eyebrow-size: 0.6875rem;
+  --display-weight: 700;
+  --display-tracking: -0.045em;
+  --display-leading: 1.24;
+
+  --radius-card: 4px;
+  --radius-btn: 4px;
+  --radius-cover: 2px;
+  --radius-chip: 3px;
+  --list-gap: 0px;
+
+  --shadow-card: none;
+  --shadow-player: 0 0 0 1px rgba(31, 27, 22, 0.5);
+  --shadow-accent: none;
+  --shadow-seg: 0 0 0 1px rgba(31, 27, 22, 0.3);
+
+  --ticket-bg: #f8f4ec;
+  --ticket-text: #1f1b16;
+  --ticket-muted: #7a7064;
+  --ticket-line: rgba(31, 27, 22, 0.24);
+  --ticket-accent: #a8391f;
+  --ticket-radius: 6px;
+  --scrim: rgba(31, 27, 22, 0.4);
+  --scrim-strong: rgba(31, 27, 22, 0.66);
+  --toast-bg: #1f1b16;
+  --toast-text: #f8f4ec;
+}
+
+/* ---------- 스포트라이트 : spotlight ---------- */
+
+[data-theme='spotlight'] {
+  --scheme: dark;
+  --bg: #120e0c;
+  --bg-layers: radial-gradient(90% 60% at 50% -12%, rgba(255, 190, 120, 0.3) 0%, rgba(255, 190, 120, 0) 62%),
+    radial-gradient(70% 50% at 50% 112%, rgba(120, 40, 60, 0.34) 0%, rgba(120, 40, 60, 0) 70%);
+  --cover-opacity: 0.34;
+  --cover-blur: 72px;
+  --cover-saturate: 1.3;
+  --cover-blend: screen;
+  --wash: linear-gradient(180deg, rgba(18, 14, 12, 0.3), rgba(18, 14, 12, 0.72));
+  --grain: 0.4;
+  --grain-blend: overlay;
+
+  --surface: rgba(255, 238, 214, 0.06);
+  --surface-2: rgba(255, 238, 214, 0.08);
+  --surface-hover: rgba(255, 238, 214, 0.1);
+  --sheet: #1d1714;
+  --glass: blur(18px);
+  --line: rgba(255, 232, 204, 0.12);
+  --line-strong: rgba(255, 232, 204, 0.24);
+  --hover: rgba(255, 232, 204, 0.1);
+
+  --text: #f6ecdf;
+  --text-2: #b8a996;
+  --text-3: #8f8171;
+
+  --accent: #f0b468;
+  --on-accent: #23160a;
+  --accent-soft: rgba(240, 180, 104, 0.16);
+  --accent-ink: #f3c080;
+  --seek: #f0b468;
+  --focus: #f0b468;
+
+  --lyric-sung: #ffe6bb;
+  --lyric-active: rgba(246, 236, 223, 0.52);
+  --lyric-next: rgba(246, 236, 223, 0.36);
+  --lyric-past: rgba(246, 236, 223, 0.2);
+  --glow: 0 0 26px rgba(255, 186, 104, 0.5);
+
+  --lyric-align: center;
+  --lyric-flex: center;
+  --lyric-origin: center center;
+
+  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
+  --wordmark-style: italic;
+  --wordmark-size: 1.55rem;
+  --font-eyebrow: 'Instrument Serif', 'Times New Roman', serif;
+  --eyebrow-style: italic;
+  --eyebrow-size: 0.9375rem;
+  --eyebrow-weight: 400;
+  --eyebrow-tracking: 0.02em;
+  --eyebrow-case: none;
+  --display-weight: 600;
+
+  --shadow-card: none;
+  --shadow-player: 0 30px 70px -30px rgba(255, 170, 90, 0.45), 0 0 0 1px rgba(255, 232, 204, 0.1);
+  --shadow-accent: 0 0 34px -6px rgba(240, 180, 104, 0.7);
+  --shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --seg-on: rgba(255, 238, 214, 0.16);
+
+  --ticket-bg: #f6ecdf;
+  --ticket-text: #23160a;
+  --ticket-muted: #86735d;
+  --ticket-line: rgba(35, 22, 10, 0.2);
+  --ticket-accent: #a5501a;
+  --scrim: rgba(8, 6, 5, 0.56);
+  --scrim-strong: rgba(8, 6, 5, 0.76);
+  --toast-bg: #f6ecdf;
+  --toast-text: #23160a;
+}
+
+/* ---------- 체리 키치 : kitsch ---------- */
+
+[data-theme='kitsch'] {
+  --scheme: light;
+  --bg: #fff3ee;
+  --bg-layers: radial-gradient(#ffd3dd 1.6px, rgba(255, 211, 221, 0) 2px) 0 0 / 22px 22px;
+  --cover-opacity: 0.14;
+  --cover-blur: 80px;
+  --cover-saturate: 1.4;
+  --cover-blend: multiply;
+  --wash: none;
+  --grain: 0.12;
+  --grain-blend: multiply;
+
+  --surface: #fffaf6;
+  --surface-2: #ffe7ea;
+  --surface-hover: #ffffff;
+  --sheet: #fffaf6;
+  --glass: none;
+  --line: #2a1a1e;
+  --line-strong: #2a1a1e;
+  --hover: rgba(226, 42, 74, 0.1);
+
+  --text: #2a1a1e;
+  --text-2: #6d4f56;
+  --text-3: #a08088;
+
+  --accent: #e22a4a;
+  --on-accent: #fffaf6;
+  --accent-soft: #ffd3dd;
+  --accent-ink: #c01c3a;
+  --seek: #e22a4a;
+  --focus: #2f4bff;
+
+  --lyric-sung: #e22a4a;
+  --lyric-active: #2a1a1e;
+  --lyric-next: rgba(42, 26, 30, 0.42);
+  --lyric-past: rgba(42, 26, 30, 0.24);
+  --glow: none;
+  --lyric-weight: 800;
+
+  --font-display: 'Bagel Fat One', var(--font-sans);
+  --font-wordmark: 'Bagel Fat One', var(--font-sans);
+  --wordmark-size: 1.3rem;
+  --display-weight: 400;
+  --display-tracking: -0.02em;
+  --display-leading: 1.22;
+  --eyebrow-tracking: 0.08em;
+
+  --radius-card: 20px;
+  --radius-cover: 12px;
+
+  --shadow-card: 4px 4px 0 #2a1a1e;
+  --shadow-card-hover: 6px 6px 0 #2a1a1e;
+  --shadow-player: 5px 5px 0 #2a1a1e, 0 0 0 1.5px #2a1a1e;
+  --shadow-accent: 3px 3px 0 #2a1a1e;
+  --shadow-seg: 0 0 0 1.5px #2a1a1e;
+
+  --ticket-bg: #fffaf6;
+  --ticket-text: #2a1a1e;
+  --ticket-muted: #8d6a72;
+  --ticket-line: rgba(42, 26, 30, 0.3);
+  --ticket-accent: #e22a4a;
+  --scrim: rgba(226, 42, 74, 0.3);
+  --scrim-strong: rgba(120, 16, 40, 0.62);
+  --toast-bg: #2a1a1e;
+  --toast-text: #fffaf6;
+}

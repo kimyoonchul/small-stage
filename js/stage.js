@@ -1,0 +1,225 @@
+/**
+ * The singing view: lyric lines that scroll with the song, the active line filling
+ * syllable by syllable, and three dots that wait through intros and interludes.
+ */
+import { buildTimeline, findActive, filledUnits, sungCount } from './lrc.js';
+import { prefersReducedMotion } from './ui.js';
+
+/** Where the active line rests in the panel: 0 = top edge, 1 = bottom edge. */
+const ANCHOR = 0.36;
+/** After the user scrolls by hand, leave the view alone for this long (ms). */
+const FOLLOW_PAUSE = 3500;
+const SCROLL_MS = 620;
+
+export class Stage {
+  /**
+   * @param {{scroller:HTMLElement, list:HTMLElement, onSeek?:(seconds:number)=>void}} parts
+   */
+  constructor({ scroller, list, onSeek }) {
+    this.scroller = scroller;
+    this.list = list;
+    this.onSeek = onSeek;
+    this.items = [];
+    this.nodes = [];
+    this.active = -2; // -1 means "before the first line"; -2 means "not drawn yet"
+    this.filled = 0;
+    this.waitCount = '';
+    this.lastTime = 0;
+    this.followPausedUntil = 0;
+    this.tween = 0;
+
+    const pauseFollow = () => {
+      this.followPausedUntil = performance.now() + FOLLOW_PAUSE;
+      cancelAnimationFrame(this.tween);
+    };
+    scroller.addEventListener('wheel', pauseFollow, { passive: true });
+    scroller.addEventListener('touchmove', pauseFollow, { passive: true });
+    scroller.addEventListener('keydown', (event) => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) pauseFollow();
+    });
+
+    list.addEventListener('click', (event) => {
+      const row = event.target.closest('li[data-index]');
+      if (!row || !this.onSeek) return;
+      const item = this.items[Number(row.dataset.index)];
+      if (!item || item.type !== 'line') return;
+      this.followPausedUntil = 0;
+      this.onSeek(item.t);
+    });
+
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => this.measure()).observe(scroller);
+    } else {
+      addEventListener('resize', () => this.measure());
+    }
+    this.measure();
+  }
+
+  /** The panel height drives the top and bottom padding, so any line can reach the anchor. */
+  measure() {
+    const height = this.scroller.clientHeight;
+    if (!height) return;
+    this.scroller.style.setProperty('--panel-h', `${height}px`);
+    this.follow(true);
+  }
+
+  get hasLyrics() {
+    return this.items.some((item) => item.type === 'line');
+  }
+
+  clear() {
+    this.items = [];
+    this.nodes = [];
+    this.active = -2;
+    this.filled = 0;
+    this.waitCount = '';
+    this.list.replaceChildren();
+    cancelAnimationFrame(this.tween);
+    this.scroller.scrollTop = 0;
+  }
+
+  /**
+   * @param {Array} lines synced lines ({t, end, text, words})
+   * @param {number} duration song length in seconds (0 if unknown)
+   */
+  setLyrics(lines, duration) {
+    this.items = buildTimeline(lines, duration);
+    this.render();
+    this.active = -2;
+    this.filled = 0;
+    this.waitCount = '';
+    this.followPausedUntil = 0;
+    this.update(this.lastTime, true);
+  }
+
+  render() {
+    const fragment = document.createDocumentFragment();
+    this.nodes = this.items.map((item, index) => {
+      const li = document.createElement('li');
+      li.dataset.index = String(index);
+
+      if (item.type === 'wait') {
+        li.className = 'line line--wait';
+        li.setAttribute('aria-hidden', 'true');
+        for (let i = 0; i < 3; i++) {
+          const dot = document.createElement('span');
+          dot.className = 'dot';
+          li.appendChild(dot);
+        }
+        fragment.appendChild(li);
+        return { li, spans: null };
+      }
+
+      li.className = 'line';
+      const spans = new Array(item.chars.length).fill(null);
+      let wordEl = null;
+      let wordIndex = -1;
+      item.chars.forEach((char, i) => {
+        if (char.space) {
+          li.appendChild(document.createTextNode(' '));
+          wordEl = null;
+          return;
+        }
+        if (!wordEl || char.word !== wordIndex) {
+          wordEl = document.createElement('span');
+          wordEl.className = 'w';
+          li.appendChild(wordEl);
+          wordIndex = char.word;
+        }
+        const span = document.createElement('span');
+        span.className = 'ch';
+        span.textContent = char.g;
+        wordEl.appendChild(span);
+        spans[i] = span;
+      });
+      fragment.appendChild(li);
+      return { li, spans };
+    });
+    this.list.replaceChildren(fragment);
+  }
+
+  /** Call every frame with the lyric time (player time plus the sync shift). */
+  update(time, force = false) {
+    this.lastTime = time;
+    if (!this.nodes.length) return;
+    const index = findActive(this.items, time);
+    if (index !== this.active || force) this.setActive(index, force);
+    if (index < 0) return;
+
+    const item = this.items[index];
+    const node = this.nodes[index];
+    if (item.type === 'line') {
+      const count = sungCount(item, filledUnits(item, time));
+      if (count !== this.filled) {
+        this.paintFill(node.spans, this.filled, count);
+        this.filled = count;
+      }
+    } else {
+      // Count down the last three seconds before the singing starts again.
+      const left = item.end - time;
+      const count = left > 3 ? 'idle' : String(Math.max(1, Math.ceil(left)));
+      if (count !== this.waitCount) {
+        this.waitCount = count;
+        node.li.dataset.count = count;
+      }
+    }
+  }
+
+  /** Mark graphemes [0, to) as sung, given that [0, from) are marked now. */
+  paintFill(spans, from, to) {
+    if (to > from) {
+      for (let i = from; i < to; i++) if (spans[i]) spans[i].classList.add('is-sung');
+    } else {
+      for (let i = to; i < from; i++) if (spans[i]) spans[i].classList.remove('is-sung');
+    }
+  }
+
+  setActive(index, immediate) {
+    const previous = this.nodes[this.active];
+    if (previous) {
+      previous.li.classList.remove('is-active');
+      if (previous.spans) this.paintFill(previous.spans, previous.spans.length, 0); // clear the whole line
+      else delete previous.li.dataset.count;
+    }
+    this.filled = 0;
+    this.waitCount = '';
+    this.active = index;
+    this.nodes.forEach((node, i) => {
+      node.li.classList.toggle('is-past', i < index);
+      node.li.classList.toggle('is-next', i === index + 1);
+    });
+    if (index >= 0) this.nodes[index].li.classList.add('is-active');
+    this.scroller.classList.toggle('is-before-start', index < 0);
+    this.follow(immediate);
+  }
+
+  /** Bring the active line to its resting place, unless the user is browsing. */
+  follow(immediate = false) {
+    if (!this.nodes.length) return;
+    if (!immediate && performance.now() < this.followPausedUntil) return;
+    const node = this.nodes[this.active];
+    const target = node
+      ? node.li.offsetTop + node.li.offsetHeight / 2 - this.scroller.clientHeight * ANCHOR
+      : 0;
+    this.scrollTo(target, immediate);
+  }
+
+  scrollTo(target, immediate) {
+    cancelAnimationFrame(this.tween);
+    const box = this.scroller;
+    const to = Math.max(0, Math.min(box.scrollHeight - box.clientHeight, target));
+    const from = box.scrollTop;
+    if (immediate || prefersReducedMotion() || Math.abs(to - from) < 2) {
+      box.scrollTop = to;
+      return;
+    }
+    const startedAt = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - startedAt) / SCROLL_MS);
+      const eased = 1 - Math.pow(1 - p, 3);
+      box.scrollTop = from + (to - from) * eased;
+      if (p < 1) this.tween = requestAnimationFrame(step);
+    };
+    this.tween = requestAnimationFrame(step);
+  }
+}

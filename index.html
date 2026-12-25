@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ko" data-theme="aura" data-lyric-size="m">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>작은 무대 · small stage</title>
+  <meta name="description" content="우리끼리 부르는 작은 노래방. 곡을 고르고, 차오르는 가사를 따라 불러 보세요.">
+  <meta name="theme-color" content="#f4ede6">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="small stage">
+  <meta property="og:title" content="작은 무대 · 우리끼리 노래방">
+  <meta property="og:description" content="오늘은 내가 주인공. 곡을 고르고 가사를 따라 불러 보세요.">
+  <meta property="og:url" content="https://kimyoonchul.github.io/small-stage/">
+  <meta property="og:image" content="https://kimyoonchul.github.io/small-stage/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="ko_KR">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://kimyoonchul.github.io/small-stage/assets/og.png">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://www.youtube.com">
+  <link rel="preconnect" href="https://i.ytimg.com">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/themes.css">
+  <script>
+    // Pick the theme before the first paint: ?theme=, then the saved choice, then the default.
+    (function () {
+      var known = ['aura', 'editorial', 'spotlight', 'kitsch'];
+      var pick = '';
+      try { pick = new URLSearchParams(location.search).get('theme') || ''; } catch (e) {}
+      if (known.indexOf(pick) < 0) {
+        try { pick = JSON.parse(localStorage.getItem('smallstage:theme') || '""'); } catch (e) { pick = ''; }
+      }
+      if (known.indexOf(pick) >= 0) document.documentElement.setAttribute('data-theme', pick);
+    })();
+  </script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.3v13.4a1 1 0 0 0 1.52.85l10.9-6.7a1 1 0 0 0 0-1.7L9.52 4.45A1 1 0 0 0 8 5.3z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.4" height="15" rx="1.4" fill="currentColor"/><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.4" fill="currentColor"/></symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24"><path d="M6 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M19 6.6v10.8a.8.8 0 0 1-1.24.67l-8.1-5.4a.8.8 0 0 1 0-1.34l8.1-5.4A.8.8 0 0 1 19 6.6z" fill="currentColor"/></symbol>
+    <symbol id="i-back10" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.9-6.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M3.2 3.6v4.6h4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="12.2" y="15.4" font-size="7.2" font-weight="700" text-anchor="middle" fill="currentColor" font-family="inherit">10</text></symbol>
+    <symbol id="i-fwd10" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.9-6.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M20.8 3.6v4.6h-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="11.8" y="15.4" font-size="7.2" font-weight="700" text-anchor="middle" fill="currentColor" font-family="inherit">10</text></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 9.5v4l2.6 1.8M9.5 2.8h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.2 0 1.9-.9 1.9-1.9 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8h2.1a4 4 0 0 0 4-4c0-4.2-3.9-7.3-8.8-7.3z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="7.6" cy="11.8" r="1.1" fill="currentColor"/><circle cx="10.2" cy="7.8" r="1.1" fill="currentColor"/><circle cx="14.6" cy="7.6" r="1.1" fill="currentColor"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15.2" cy="7.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.8" cy="16.5" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 13.5L4 9l4.5-4.5M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4.2L19.5 8.7a1.9 1.9 0 0 0 0-2.7l-1.5-1.5a1.9 1.9 0 0 0-2.7 0L4 15.8V20zM13.6 6.2l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.2 10.8L12 15.6l4.8-4.8M5 20h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 15V6.4A2.4 2.4 0 0 1 7.4 4H15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M11 7H6.5A1.5 1.5 0 0 0 5 8.5v9A1.5 1.5 0 0 0 6.5 19h9a1.5 1.5 0 0 0 1.5-1.5V13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.6l4.4 4.4L19 7.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <div class="backdrop" aria-hidden="true">
+    <div class="backdrop__base"></div>
+    <div class="backdrop__cover"></div>
+    <div class="backdrop__wash"></div>
+    <div class="backdrop__grain"></div>
+  </div>
+
+  <div class="app" id="app" data-view="home">
+    <header class="topbar">
+      <a class="iconbtn topbar__back" href="#/" aria-label="선곡 화면으로 돌아가기">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-back"/></svg>
+      </a>
+      <a class="brand" href="#/" aria-label="처음 화면으로">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <span class="brand__word js-wordmark">small stage</span>
+      </a>
+      <span class="topbar__gap"></span>
+      <button class="iconbtn" id="btnTheme" type="button" aria-haspopup="dialog" aria-label="테마 바꾸기">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-palette"/></svg>
+      </button>
+      <button class="iconbtn" id="btnMore" type="button" aria-haspopup="dialog" aria-label="더 보기" hidden>
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-more"/></svg>
+      </button>
+    </header>
+
+    <!-- 선곡 -->
+    <main class="view home" id="viewHome">
+      <section class="hero">
+        <p class="eyebrow"><span class="js-sitename">작은 무대</span> <span class="eyebrow__dot" aria-hidden="true"></span> 우리끼리 노래방</p>
+        <h1 class="hero__title">오늘은 어떤 노래를 <br>불러 볼까요<span class="hero__mark" aria-hidden="true">?</span></h1>
+        <p class="hero__sub">곡을 고르면 가사가 노래를 따라 차올라요. 작게 불러도 괜찮아요, 여긴 우리끼리니까.</p>
+      </section>
+
+      <section class="songs" aria-labelledby="songsHeading">
+        <div class="sectionhead">
+          <h2 class="sectionhead__title" id="songsHeading">선곡</h2>
+          <span class="sectionhead__count" id="songCount"></span>
+        </div>
+        <ol class="songlist" id="songList"></ol>
+      </section>
+
+      <footer class="homefoot">
+        <p>노래는 YouTube 공식 음원 영상으로 재생돼요.</p>
+      </footer>
+    </main>
+
+    <!-- 무대 · 싱크 스튜디오 -->
+    <main class="view play" id="viewPlay" hidden>
+      <section class="deck" id="deck" data-shape="wide" aria-label="재생 중인 곡">
+        <div class="playercard" id="playerCard">
+          <div class="playercard__frame" id="playerFrame"><div id="ytMount"></div></div>
+          <button class="playercard__poster" id="poster" type="button" aria-label="재생">
+            <img id="posterImg" alt="" decoding="async">
+            <span class="playercard__glyph" aria-hidden="true">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-play"/></svg>
+            </span>
+          </button>
+        </div>
+        <p class="taphint" id="tapHint" role="status" hidden>재생이 시작되지 않으면 위 영상을 한 번 눌러 주세요.</p>
+        <div class="playererror" id="playerError" role="alert" hidden>
+          <p id="playerErrorText"></p>
+          <div class="playererror__actions">
+            <button class="btn btn--small" id="playerRetry" type="button">다시 시도</button>
+            <a class="btn btn--small btn--ghost" id="playerErrorLink" href="https://www.youtube.com/" target="_blank" rel="noopener">YouTube에서 열기</a>
+          </div>
+        </div>
+        <div class="nowplaying">
+          <div class="nowplaying__text">
+            <h1 class="nowplaying__title" id="npTitle"></h1>
+            <p class="nowplaying__artist" id="npArtist"></p>
+          </div>
+          <div class="seg" id="trackSeg" role="group" aria-label="반주 고르기" hidden>
+            <button class="seg__btn" type="button" data-track="mr" aria-pressed="false">MR</button>
+            <button class="seg__btn" type="button" data-track="vocal" aria-pressed="false">원곡</button>
+          </div>
+          <span class="chip chip--accent" id="trackOnly" hidden></span>
+        </div>
+      </section>
+
+      <section class="panel stagepanel" id="stagePanel" aria-label="가사">
+        <p class="stagenotice" id="stageNotice" hidden>
+          <span id="stageNoticeText"></span>
+          <a id="stageNoticeLink" href="#/"></a>
+        </p>
+        <div class="lyrics" id="lyrics" tabindex="0">
+          <header class="lyrics__intro">
+            <p class="eyebrow">now on stage</p>
+            <h2 class="lyrics__title" id="introTitle"></h2>
+            <p class="lyrics__artist" id="introArtist"></p>
+            <p class="lyrics__credits" id="introCredits"></p>
+          </header>
+          <ol class="lyrics__list" id="lyricsList"></ol>
+          <footer class="lyrics__outro"><p id="outroNote"></p></footer>
+        </div>
+        <div class="stageempty" id="stageEmpty" hidden>
+          <p class="eyebrow">lyrics coming soon</p>
+          <h2 class="stageempty__title">가사는 아직 준비 중이에요</h2>
+          <p class="stageempty__text">노래는 지금도 들을 수 있어요. 가사가 들어오면 이 자리에서 노래를 따라 차올라요.</p>
+          <div class="stageempty__actions">
+            <a class="btn btn--primary" id="emptySample" href="#/">예시로 화면 미리 보기</a>
+            <a class="btn btn--ghost" id="emptyStudio" href="#/">가사 넣기 · 싱크 스튜디오</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel studio" id="studioPanel" aria-label="싱크 스튜디오" data-step="write" hidden>
+        <header class="studio__head">
+          <h2 class="studio__title">싱크 스튜디오</h2>
+          <div class="steps" role="tablist" aria-label="단계">
+            <button class="steps__tab" type="button" role="tab" data-step-tab="write"><span class="steps__n">1</span>가사</button>
+            <button class="steps__tab" type="button" role="tab" data-step-tab="sync"><span class="steps__n">2</span>싱크</button>
+            <button class="steps__tab" type="button" role="tab" data-step-tab="save"><span class="steps__n">3</span>저장</button>
+          </div>
+        </header>
+
+        <div class="studio__pane" data-step="write">
+          <p class="studio__help">가사를 붙여 넣어 주세요. 한 줄이 화면에 한 번에 뜨니까, 숨 쉬는 곳마다 줄을 나누면 부르기 편해요. 이미 만든 .lrc 내용을 붙여 넣어도 돼요.</p>
+          <label class="visually-hidden" for="studioText">가사</label>
+          <textarea class="studio__text" id="studioText" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="여기에 가사를 붙여 넣어요&#10;한 줄에 한 소절씩"></textarea>
+          <div class="studio__bar">
+            <span class="studio__count" id="studioCount"></span>
+            <button class="btn btn--primary" id="studioToSync" type="button">싱크 맞추러 가기</button>
+          </div>
+        </div>
+
+        <div class="studio__pane" data-step="sync" hidden>
+          <p class="studio__help">노래를 들으면서 <strong>줄이 시작되는 순간</strong>마다 탭하세요. <span class="keyhint">키보드는 <kbd>Space</kbd>, 되돌리기는 <kbd>Backspace</kbd>.</span> 줄을 누르면 그 줄부터 다시 맞출 수 있어요.</p>
+          <ol class="synclist" id="syncList"></ol>
+          <div class="tapzone">
+            <p class="tapzone__next"><span class="tapzone__label">다음 줄</span><span id="tapNext"></span></p>
+            <button class="tapbtn" id="tapBtn" type="button"><span id="tapLabel">재생하고 시작</span></button>
+            <div class="tapzone__tools">
+              <button class="btn btn--small btn--ghost" id="tapUndo" type="button">
+                <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg>되돌리기
+              </button>
+              <button class="btn btn--small btn--ghost" id="tapBreak" type="button">쉬는 구간</button>
+              <button class="btn btn--small btn--ghost" id="tapSpeed" type="button" aria-pressed="false">느리게 듣기</button>
+              <button class="btn btn--small" id="syncToSave" type="button">저장 단계로</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio__pane" data-step="save" hidden>
+          <p class="studio__summary" id="saveSummary"></p>
+          <div class="studio__actions">
+            <button class="btn btn--primary" id="savePreview" type="button">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg>무대에서 미리 보기
+            </button>
+            <button class="btn" id="saveFile" type="button">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-download"/></svg>.lrc 파일로 저장
+            </button>
+            <button class="btn btn--ghost" id="saveCopy" type="button">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>내용 복사
+            </button>
+          </div>
+          <div class="studio__shift">
+            <span>전체 싱크</span>
+            <button class="btn btn--small btn--ghost" id="shiftEarlier" type="button" aria-label="모든 줄을 0.1초 앞당기기">−0.1초</button>
+            <button class="btn btn--small btn--ghost" id="shiftLater" type="button" aria-label="모든 줄을 0.1초 늦추기">+0.1초</button>
+          </div>
+          <div class="studio__note">
+            <p><strong>모두에게 보이게 하려면</strong> 저장한 파일을 사이트 폴더의 <code id="savePath">lyrics/</code> 자리에 넣고 다시 배포하세요. 그 전까지 초안은 이 기기에서만 보여요.</p>
+          </div>
+          <button class="btn btn--small btn--quiet" id="saveReset" type="button">이 곡의 초안 지우기</button>
+        </div>
+      </section>
+
+      <div class="transport" id="transport">
+        <div class="tuner" id="tuner" hidden>
+          <span class="tuner__label">가사 싱크</span>
+          <button class="btn btn--small btn--ghost" type="button" data-shift="-0.1" aria-label="가사를 0.1초 늦게">가사 늦게</button>
+          <output class="tuner__value" id="shiftValue" aria-live="polite">0.0초</output>
+          <button class="btn btn--small btn--ghost" type="button" data-shift="0.1" aria-label="가사를 0.1초 빠르게">가사 빠르게</button>
+          <button class="btn btn--small btn--quiet" id="shiftReset" type="button" disabled>처음으로</button>
+        </div>
+        <div class="transport__seek">
+          <span class="transport__time" id="timeNow">0:00</span>
+          <input class="seekbar" id="seekbar" type="range" min="0" max="0" step="0.1" value="0" aria-label="재생 위치">
+          <span class="transport__time" id="timeTotal">0:00</span>
+        </div>
+        <div class="transport__row">
+          <button class="iconbtn" id="btnRestart" type="button" aria-label="처음부터 다시">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-restart"/></svg>
+          </button>
+          <button class="iconbtn" id="btnBack" type="button" aria-label="10초 뒤로">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-back10"/></svg>
+          </button>
+          <button class="playbtn" id="btnPlay" type="button" aria-label="재생">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-play"/></svg>
+          </button>
+          <button class="iconbtn" id="btnFwd" type="button" aria-label="10초 앞으로">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-fwd10"/></svg>
+          </button>
+          <button class="iconbtn" id="btnSync" type="button" aria-label="가사 싱크 조절" aria-expanded="false" aria-controls="tuner">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-sync"/></svg>
+          </button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 테마 -->
+  <dialog class="sheet" id="sheetTheme" aria-labelledby="sheetThemeTitle">
+    <div class="sheet__panel">
+      <header class="sheet__head">
+        <h2 id="sheetThemeTitle">테마</h2>
+        <button class="iconbtn" type="button" data-close aria-label="닫기">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg>
+        </button>
+      </header>
+      <div class="themegrid" id="themeList" role="radiogroup" aria-label="테마 고르기"></div>
+    </div>
+  </dialog>
+
+  <!-- 더 보기 -->
+  <dialog class="sheet" id="sheetMore" aria-labelledby="sheetMoreTitle">
+    <div class="sheet__panel">
+      <header class="sheet__head">
+        <h2 id="sheetMoreTitle">더 보기</h2>
+        <button class="iconbtn" type="button" data-close aria-label="닫기">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg>
+        </button>
+      </header>
+      <div class="sheet__row">
+        <span class="sheet__label">가사 크기</span>
+        <div class="seg" role="group" aria-label="가사 크기">
+          <button class="seg__btn" type="button" data-size="s" aria-pressed="false">작게</button>
+          <button class="seg__btn" type="button" data-size="m" aria-pressed="false">보통</button>
+          <button class="seg__btn" type="button" data-size="l" aria-pressed="false">크게</button>
+        </div>
+      </div>
+      <nav class="sheet__links" aria-label="이 곡">
+        <a class="sheet__link" id="moreStage" href="#/" hidden>
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-play"/></svg>무대로 돌아가기
+        </a>
+        <a class="sheet__link" id="moreStudio" href="#/">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pencil"/></svg>가사 싱크 편집하기
+        </a>
+        <a class="sheet__link" id="moreSample" href="#/">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"/></svg>예시 가사로 화면 보기
+        </a>
+        <a class="sheet__link" id="moreYoutube" href="https://www.youtube.com/" target="_blank" rel="noopener">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-out"/></svg>YouTube에서 이 곡 보기
+        </a>
+      </nav>
+    </div>
+  </dialog>
+
+  <!-- 엔딩 -->
+  <dialog class="ending" id="ending" aria-labelledby="ticketTitle">
+    <div class="ending__panel">
+      <article class="ticket" id="ticket">
+        <header class="ticket__head">
+          <span class="ticket__brand js-wordmark">small stage</span>
+          <span class="ticket__no" id="ticketNo">No. 0001</span>
+        </header>
+        <div class="ticket__main">
+          <div class="ticket__cover"><img id="ticketCover" alt="" width="320" height="180"></div>
+          <div class="ticket__song">
+            <p class="ticket__label">오늘의 무대</p>
+            <h2 class="ticket__title" id="ticketTitle"></h2>
+            <p class="ticket__artist" id="ticketArtist"></p>
+          </div>
+        </div>
+        <dl class="ticket__facts">
+          <div><dt>DATE</dt><dd id="ticketDate"></dd></div>
+          <div><dt>TIME</dt><dd id="ticketTime"></dd></div>
+          <div><dt>SEAT</dt><dd>내 방 1열</dd></div>
+        </dl>
+        <div class="ticket__tear" aria-hidden="true"></div>
+        <footer class="ticket__foot">
+          <label class="ticket__singer">
+            <span>SINGER</span>
+            <input id="ticketName" type="text" maxlength="12" autocomplete="off" placeholder="이름을 적어 보세요">
+          </label>
+          <span class="ticket__stamp" id="ticketStamp">완창</span>
+        </footer>
+        <div class="ticket__barcode" aria-hidden="true"></div>
+      </article>
+      <p class="ending__hint">화면을 캡처해서 친구에게 보내 보세요.</p>
+      <div class="ending__actions">
+        <button class="btn btn--primary" id="endAgain" type="button">한 번 더 부르기</button>
+        <a class="btn btn--ghost" href="#/">다른 곡 고르기</a>
+        <button class="btn btn--quiet" type="button" data-close>닫기</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <noscript><p class="noscript">이 페이지는 자바스크립트가 켜져 있어야 동작해요.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
