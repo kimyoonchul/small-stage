@@ -25,11 +25,9 @@ const els = {
   deck: $('#deck'),
   songList: $('#songList'),
   songCount: $('#songCount'),
-  playerCard: $('#playerCard'),
   playerFrame: $('#playerFrame'),
-  poster: $('#poster'),
-  posterImg: $('#posterImg'),
   tapHint: $('#tapHint'),
+  adNote: $('#adNote'),
   playerError: $('#playerError'),
   playerErrorText: $('#playerErrorText'),
   playerErrorLink: $('#playerErrorLink'),
@@ -69,6 +67,9 @@ const els = {
   moreStage: $('#moreStage'),
   moreSample: $('#moreSample'),
   moreYoutube: $('#moreYoutube'),
+  moreCopy: $('#moreCopy'),
+  moreExternal: $('#moreExternal'),
+  tapHintInApp: $('#tapHintInApp'),
   ending: $('#ending'),
   ticketNo: $('#ticketNo'),
   ticketCover: $('#ticketCover'),
@@ -170,7 +171,7 @@ function showHome() {
   state.song = null;
   setTuner(false);
   setAwake(false);
-  root.classList.remove('is-playing', 'has-cover', 'needs-tap');
+  root.classList.remove('is-playing', 'has-cover', 'needs-tap', 'is-ad');
   document.title = state.site ? `${state.site.name} · ${state.site.wordmark}` : document.title;
   window.scrollTo(0, 0);
 }
@@ -198,7 +199,6 @@ async function showPlay(view, song, params, token) {
     paintShift();
     resetTransport(song);
     setBackdrop(song);
-    setPoster(song);
   }
   paintMoreLinks(view, song);
   setTuner(false);
@@ -335,28 +335,6 @@ function setBackdrop(song) {
   root.classList.add('has-cover');
 }
 
-/**
- * The cover shown over the player until the music starts. A cued YouTube player shows a
- * letterboxed thumbnail with its own chrome; the poster shows the album art cleanly instead.
- */
-function setPoster(song) {
-  const video = primaryVideo(song);
-  const img = els.posterImg;
-  img.onload = () => {
-    // A missing "max" thumbnail comes back as a tiny grey placeholder, not as an error.
-    if (img.naturalWidth <= 120 && !img.src.includes('mqdefault')) img.src = coverUrl(video, 'mq');
-  };
-  img.onerror = () => {
-    if (!img.src.includes('mqdefault')) img.src = coverUrl(video, 'mq');
-  };
-  img.src = coverUrl(video, 'max');
-  showPoster(true);
-}
-
-function showPoster(on) {
-  els.playerCard.classList.toggle('is-live', !on);
-}
-
 function paintStageLyrics(song, result) {
   const has = result.lines.length > 0;
   els.lyrics.hidden = !has;
@@ -385,6 +363,14 @@ function paintStageLyrics(song, result) {
   els.outroNote.textContent = result.source === 'lrclib' ? '가사 싱크 제공 · LRCLIB' : '';
 }
 
+/**
+ * Links opened inside a messenger run in that app's own browser, where video playback is
+ * less dependable than in Safari or Chrome. KakaoTalk can hand a page over to the default browser.
+ */
+const UA = navigator.userAgent || '';
+const IN_APP = /KAKAOTALK|Instagram|FBAN|FBAV|FB_IAB|Line\/|NAVER\(inapp|DaumApps|everytimeApp/i.test(UA);
+const IN_KAKAOTALK = /KAKAOTALK/i.test(UA);
+
 function paintMoreLinks(view, song) {
   els.moreStudio.href = `#/studio/${song.id}`;
   els.moreStage.href = `#/s/${song.id}`;
@@ -392,6 +378,14 @@ function paintMoreLinks(view, song) {
   els.moreStudio.hidden = view === 'studio';
   els.moreStage.hidden = view !== 'studio';
   els.moreYoutube.href = `https://www.youtube.com/watch?v=${song.tracks[state.track]}`;
+  els.moreExternal.hidden = !IN_KAKAOTALK;
+  if (IN_KAKAOTALK) {
+    els.moreExternal.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(songLink(song))}`;
+  }
+}
+
+function songLink(song) {
+  return `${location.origin}${location.pathname}#/s/${song.id}`;
 }
 
 /* ---------- player ---------- */
@@ -415,7 +409,10 @@ async function ensurePlayer(videoId, recue) {
       onBlocked: (blocked) => {
         els.tapHint.hidden = !blocked;
         root.classList.toggle('needs-tap', blocked);
-        if (blocked) showPoster(false); // let the visitor tap the real player
+      },
+      onAd: (showing) => {
+        els.adNote.hidden = !showing;
+        root.classList.toggle('is-ad', showing);
       },
     });
     state.player = player;
@@ -436,7 +433,6 @@ function showPlayerError(message) {
     : 'https://www.youtube.com/';
   els.playerError.hidden = false;
   els.playerRetry.hidden = Boolean(state.player);
-  showPoster(false);
 }
 
 function hidePlayerError() {
@@ -449,12 +445,7 @@ function onPlayerState(code) {
   setIcon(playIcon, playing ? 'pause' : 'play');
   els.btnPlay.setAttribute('aria-label', playing ? '일시정지' : '재생');
   setAwake(playing);
-  if (code === PS.PLAYING) {
-    hidePlayerError();
-    showPoster(false);
-  } else if (code === PS.CUED || code === PS.ENDED) {
-    showPoster(true);
-  }
+  if (code === PS.PLAYING) hidePlayerError();
   if (state.view === 'studio') studio.onPlayerState();
   if (code === PS.ENDED) onEnded();
 }
@@ -593,6 +584,29 @@ function showEnding() {
   openDialog(els.ending);
 }
 
+/* ---------- sharing ---------- */
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Older browsers and some in-app browsers: copy through a throwaway text field.
+    const field = el('textarea', { readonly: '', 'aria-hidden': 'true', style: 'position:fixed;top:0;left:0;opacity:0' });
+    field.value = text;
+    document.body.append(field);
+    field.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    field.remove();
+    return ok;
+  }
+}
+
 /* ---------- keeping the screen awake while singing ---------- */
 
 let wakeLock = null;
@@ -618,7 +632,6 @@ async function setAwake(on) {
 
 function wire() {
   els.btnPlay.addEventListener('click', togglePlay);
-  els.poster.addEventListener('click', togglePlay);
   els.btnRestart.addEventListener('click', restart);
   els.btnBack.addEventListener('click', () => seekBy(-10));
   els.btnFwd.addEventListener('click', () => seekBy(10));
@@ -657,6 +670,11 @@ function wire() {
   wireDialog(els.sheetMore);
   els.btnMore.addEventListener('click', () => openDialog(els.sheetMore));
   for (const link of $$('a', els.sheetMore)) link.addEventListener('click', () => closeDialog(els.sheetMore));
+  els.moreCopy.addEventListener('click', async () => {
+    closeDialog(els.sheetMore);
+    const link = state.song ? songLink(state.song) : location.href;
+    toast((await copyText(link)) ? '링크를 복사했어요. 친구에게 붙여 넣어 보내 보세요.' : '복사하지 못했어요. 주소창의 링크를 직접 복사해 주세요.');
+  });
   const sizes = $$('[data-size]', els.sheetMore);
   const paintSize = (size) => {
     root.dataset.lyricSize = size;
@@ -672,6 +690,7 @@ function wire() {
       paintSize(button.dataset.size);
     });
   }
+  els.tapHintInApp.hidden = !IN_APP;
   const savedSize = store.get('lyricSize', 'm');
   paintSize(['s', 'm', 'l'].includes(savedSize) ? savedSize : 'm');
 

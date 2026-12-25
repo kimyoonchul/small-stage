@@ -6,6 +6,8 @@
   <title>작은 무대 · small stage</title>
   <meta name="description" content="우리끼리 부르는 작은 노래방. 곡을 고르고, 차오르는 가사를 따라 불러 보세요.">
   <meta name="theme-color" content="#f4ede6">
+  <!-- The YouTube player identifies the page it is embedded in by its referrer. Do not tighten this. -->
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="small stage">
   <meta property="og:title" content="작은 무대 · 우리끼리 노래방">
@@ -101,23 +103,20 @@
       </section>
 
       <footer class="homefoot">
-        <p>노래는 YouTube 공식 음원 영상으로 재생돼요.</p>
+        <p>노래는 YouTube 공식 음원 영상을 YouTube 플레이어로 재생해요. 재생에는 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube 서비스 약관</a>과 <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google 개인정보처리방침</a>이 적용돼요.</p>
+        <p>테마, 가사 크기, 싱크 초안은 이 기기의 브라우저에만 저장돼요.</p>
       </footer>
     </main>
 
     <!-- 무대 · 싱크 스튜디오 -->
     <main class="view play" id="viewPlay" hidden>
       <section class="deck" id="deck" data-shape="wide" aria-label="재생 중인 곡">
+        <!-- Nothing may sit on top of the YouTube player: hints and errors go beside it. -->
         <div class="playercard" id="playerCard">
           <div class="playercard__frame" id="playerFrame"><div id="ytMount"></div></div>
-          <button class="playercard__poster" id="poster" type="button" aria-label="재생">
-            <img id="posterImg" alt="" decoding="async">
-            <span class="playercard__glyph" aria-hidden="true">
-              <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-play"/></svg>
-            </span>
-          </button>
         </div>
-        <p class="taphint" id="tapHint" role="status" hidden>재생이 시작되지 않으면 위 영상을 한 번 눌러 주세요.</p>
+        <p class="taphint" id="tapHint" role="status" hidden>재생이 시작되지 않으면 영상 속 재생 버튼을 한 번 눌러 주세요.<span id="tapHintInApp" hidden> 메신저 앱 안에서 열었다면 Safari나 Chrome에서 여는 편이 더 잘 돼요.</span></p>
+        <p class="taphint taphint--quiet" id="adNote" role="status" hidden>광고가 끝나면 노래가 바로 시작돼요.</p>
         <div class="playererror" id="playerError" role="alert" hidden>
           <p id="playerErrorText"></p>
           <div class="playererror__actions">
@@ -303,6 +302,12 @@
         <a class="sheet__link" id="moreYoutube" href="https://www.youtube.com/" target="_blank" rel="noopener">
           <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-out"/></svg>YouTube에서 이 곡 보기
         </a>
+        <a class="sheet__link" id="moreExternal" href="#/" hidden>
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-out"/></svg>기본 브라우저로 열기
+        </a>
+        <button class="sheet__link" id="moreCopy" type="button">
+          <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg>이 곡 링크 복사
+        </button>
       </nav>
     </div>
   </dialog>

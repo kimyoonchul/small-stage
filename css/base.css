@@ -574,9 +574,18 @@ code {
 }
 
 .homefoot {
+  display: grid;
+  gap: 6px;
+  max-width: 46ch;
   margin-top: 40px;
   color: var(--text-3);
   font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.homefoot a {
+  color: var(--text-2);
+  text-underline-offset: 3px;
 }
 
 @media (max-width: 380px) {
@@ -633,74 +642,6 @@ code {
   border: 0;
 }
 
-.playercard__poster {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: inherit;
-  /* the small thumbnail is already cached by the song list, so it stands in while the big one loads */
-  background: #0b0b0c var(--cover, none) center / cover no-repeat;
-  overflow: hidden;
-  transition: opacity 0.5s ease, visibility 0s linear 0s;
-}
-
-.deck[data-shape='square'] .playercard__poster {
-  background-size: auto 100%;
-}
-
-.playercard__poster img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.deck[data-shape='square'] .playercard__poster img {
-  transform: scale(1.04);
-}
-
-.playercard__glyph {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.82);
-  color: #17131c;
-  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.55);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-
-.playercard__glyph .icon {
-  width: 24px;
-  height: 24px;
-  margin-left: 2px;
-}
-
-@media (hover: hover) {
-  .playercard__poster:hover .playercard__glyph {
-    transform: scale(1.08);
-  }
-}
-
-/* Once the music is running (or the visitor has to tap the real player), the poster steps aside. */
-.playercard.is-live .playercard__poster {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 0.5s ease, visibility 0s linear 0.5s;
-}
-
 /* 1:1 album-art videos: a square player with the song details beside it. */
 .deck[data-shape='square'] {
   grid-template-columns: 200px minmax(0, 1fr);
@@ -741,6 +682,12 @@ code {
 .deck[data-shape='square'] .taphint,
 .deck[data-shape='square'] .playererror {
   grid-column: 1 / -1;
+}
+
+.taphint--quiet {
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .needs-tap .playercard {
@@ -1701,6 +1648,14 @@ dialog:not([open]) {
   font-size: 0.9375rem;
   font-weight: 500;
   text-decoration: none;
+}
+
+button.sheet__link {
+  width: 100%;
+  padding: 0;
+  border-width: 0;
+  background: none;
+  text-align: left;
 }
 
 .sheet__link:last-child {
