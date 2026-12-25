@@ -35,7 +35,7 @@ export const THEMES = [
   {
     id: 'scrap',
     name: '스크랩북',
-    desc: '점선 노트에 파란 펜 밑줄',
+    desc: '점무늬 노트에 파란 펜 밑줄',
     color: '#f2f3ef',
     fonts: [
       'https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&display=swap',

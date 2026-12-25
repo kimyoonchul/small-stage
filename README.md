@@ -65,9 +65,11 @@ node tools/add-song.mjs "https://www.youtube.com/watch?v=영상ID"
 | `butter` | 버터 크림 (기본) | 크림색 종이에 버터색 형광펜이 노래를 따라 그어져요 |
 | `magazine` | 매거진 | 흰 지면에 검은 글자, 부르는 줄 위에 빨간 선이 자라요 |
 | `ribbon` | 리본 | 아이보리에 검은 선, 부른 글자마다 분홍 진주가 달려요 |
-| `scrap` | 스크랩북 | 점선 노트에 파란 펜, 끝나면 이름을 적은 티켓이 나와요 |
+| `scrap` | 스크랩북 | 점무늬 노트에 파란 펜 밑줄, 티켓에 적는 이름은 손글씨로 나와요 |
 | `berry` | 베리 나이트 | 어두운 자줏빛 밤 화면에 크림색 글자, 체리색은 조금만 써요 |
 | `ice` | 물빛 | 얼음빛 바탕에 남색 카드, 부른 글자 밑에 물빛 선이 차요 |
+
+![여섯 테마의 첫 화면, 무대, 티켓을 나란히 놓은 그림](docs/themes.jpg)
 
 기본 테마는 세 곳에 적혀 있으니 함께 바꿔 주세요. 서로 다르면 `registry` 테스트가 알려 줍니다.
 
@@ -110,6 +112,7 @@ js/               app(화면 전환) · player(YouTube) · lrc(가사 계산) ·
 data/songs.json   곡 목록과 사이트 이름·기본 테마
 lyrics/           곡별 가사 파일 (<곡 id>.lrc)
 assets/           아이콘(favicon.svg)과 공유 미리보기 그림(og.png)
+docs/             이 문서에 쓰는 그림
 tools/            add-song(곡 추가) · serve(로컬 서버) · og.html(공유 미리보기 그림)
 tests/            단위 테스트
 ```
