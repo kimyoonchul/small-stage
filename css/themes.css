@@ -34,9 +34,8 @@
    *
    * Read by base.css before, but easy to miss: --ending-text and --ending-line (text and button
    * outlines on the veil behind the ticket). --grain is an opacity: use 0, not none, for no
-   * grain. The ticket sets --tear, the height of its notches, on .ticket itself: 85px from the
-   * bottom, which is its bottom padding (18) + the foot (52) + the dashed line's margin (14) +
-   * half the line. A theme that changes one of those sets --tear on .ticket to match.
+   * grain. A theme can read --tear on .ticket, the height of the notches: js/app.js sets it to
+   * where the dashed line really is each time the ticket opens.
    */
   --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
     'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif;
@@ -73,295 +72,1198 @@
   }
 }
 
-/* ---------- 오로라 : aura ---------- */
+/* ---------- 버터 크림 : butter ----------
+ * Butter-cream paper, dark chocolate ink, and one butter-yellow highlighter.
+ * Butter is only ever a fill behind or under chocolate type.
+ */
 
-[data-theme='aura'] {
+[data-theme='butter'] {
   --scheme: light;
-  --bg: #f4ede8;
-  --bg-layers: radial-gradient(62% 48% at 10% 6%, #ffd8c9 0%, rgba(255, 216, 201, 0) 70%),
-    radial-gradient(56% 44% at 94% 16%, #dccfff 0%, rgba(220, 207, 255, 0) 72%),
-    radial-gradient(70% 52% at 82% 98%, #ffcfe0 0%, rgba(255, 207, 224, 0) 70%),
-    radial-gradient(60% 48% at 4% 94%, #cde3ff 0%, rgba(205, 227, 255, 0) 70%);
-  --cover-opacity: 0.5;
-  --cover-blur: 64px;
-  --cover-saturate: 1.5;
-  --cover-blend: normal;
-  --wash: linear-gradient(180deg, rgba(249, 243, 239, 0.5), rgba(249, 243, 239, 0.74));
-  --grain: 0.3;
-  --grain-blend: soft-light;
-
-  --surface: rgba(255, 255, 255, 0.5);
-  --surface-2: rgba(255, 255, 255, 0.46);
-  --surface-hover: rgba(255, 255, 255, 0.74);
-  --sheet: #fbf7f4;
-  --glass: blur(22px) saturate(1.5);
-  --line: rgba(58, 40, 78, 0.1);
-  --line-strong: rgba(58, 40, 78, 0.2);
-  --hover: rgba(58, 40, 78, 0.07);
-
-  --text: #231c2b;
-  --text-2: #655a71;
-  --text-3: #8d8299;
-
-  --accent: #231c2b;
-  --on-accent: #fffaf6;
-  --accent-soft: rgba(122, 88, 240, 0.14);
-  --accent-ink: #5b3fd0;
-  --seek: #231c2b;
-  --focus: #5b3fd0;
-
-  --lyric-sung: #231c2b;
-  --lyric-active: rgba(35, 28, 43, 0.36);
-  --lyric-next: rgba(35, 28, 43, 0.3);
-  --lyric-past: rgba(35, 28, 43, 0.2);
-  --glow: none;
-  --lyric-weight: 800;
-
-  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
-  --wordmark-style: italic;
-  --wordmark-size: 1.55rem;
-  --wordmark-tracking: -0.01em;
-  --font-eyebrow: 'Instrument Serif', 'Times New Roman', serif;
-  --eyebrow-style: italic;
-  --eyebrow-size: 0.9375rem;
-  --eyebrow-weight: 400;
-  --eyebrow-tracking: 0.01em;
-  --eyebrow-case: none;
-  --display-weight: 700;
-  --display-tracking: -0.04em;
-
-  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 18px 40px -26px rgba(70, 40, 110, 0.35);
-  --shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 26px 50px -26px rgba(70, 40, 110, 0.45);
-  --shadow-player: 0 24px 50px -24px rgba(60, 30, 100, 0.5);
-  --shadow-accent: 0 14px 28px -14px rgba(35, 28, 43, 0.6);
-  --shadow-cover: 0 8px 18px -10px rgba(60, 30, 100, 0.5);
-
-  --ticket-bg: #fffaf6;
-  --ticket-text: #231c2b;
-  --ticket-muted: #8d8299;
-  --ticket-line: rgba(58, 40, 78, 0.16);
-  --ticket-accent: #5b3fd0;
-  --scrim: rgba(40, 28, 56, 0.36);
-  --scrim-strong: rgba(40, 28, 56, 0.56);
-  --toast-bg: #231c2b;
-  --toast-text: #fffaf6;
-}
-
-/* ---------- 에디토리얼 : editorial ---------- */
-
-[data-theme='editorial'] {
-  --scheme: light;
-  --bg: #f3eee4;
+  --butter: #f0d878;
+  --bg: #f5f2ea;
   --bg-layers: none;
-  --cover-opacity: 0.16;
-  --cover-blur: 80px;
-  --cover-saturate: 1.1;
-  --cover-blend: multiply;
+  --cover-opacity: 0;
+  --cover-blur: 60px;
+  --cover-saturate: 1;
+  --cover-blend: normal;
   --wash: none;
-  --grain: 0.42;
+  --grain: 0.04;
   --grain-blend: multiply;
 
-  --surface: transparent;
-  --surface-2: rgba(31, 27, 22, 0.05);
-  --surface-hover: rgba(31, 27, 22, 0.04);
-  --sheet: #f8f4ec;
+  --surface: #fdfbf6;
+  --surface-2: rgba(46, 33, 27, 0.05);
+  --surface-hover: #fffefb;
+  --sheet: #fcfaf4;
   --glass: none;
-  --line: rgba(31, 27, 22, 0.16);
-  --line-strong: rgba(31, 27, 22, 0.34);
-  --hover: rgba(31, 27, 22, 0.07);
+  --line: rgba(46, 33, 27, 0.12);
+  --line-strong: rgba(46, 33, 27, 0.24);
+  --hover: rgba(46, 33, 27, 0.06);
 
-  --text: #1f1b16;
-  --text-2: #5f574c;
-  --text-3: #8a8073;
+  --text: #2e211b;
+  --text-2: #64564c;
+  --text-3: #6b5d52;
 
-  --accent: #1f1b16;
-  --on-accent: #f8f4ec;
-  --accent-soft: rgba(176, 62, 38, 0.12);
-  --accent-ink: #a8391f;
-  --seek: #a8391f;
-  --focus: #a8391f;
+  --accent: #2e211b;
+  --on-accent: #fdfbf6;
+  --accent-soft: #f3e4a6;
+  --accent-ink: #2e211b;
+  --seek: #2e211b;
+  --seek-track: rgba(46, 33, 27, 0.14);
+  --thumb-ring: 0 0 0 3px var(--bg);
+  --focus: #2e211b;
 
-  --lyric-sung: #a8391f;
-  --lyric-active: #1f1b16;
-  --lyric-next: rgba(31, 27, 22, 0.42);
-  --lyric-past: rgba(31, 27, 22, 0.24);
+  --lyric-sung: #2e211b;
+  --lyric-active: #5a4a40;
+  --lyric-next: rgba(46, 33, 27, 0.58);
+  --lyric-past: rgba(46, 33, 27, 0.4);
   --glow: none;
-
-  --font-display: 'Gowun Batang', 'Noto Serif KR', 'Apple SD Gothic Neo', serif;
-  --font-lyric: 'Gowun Batang', 'Noto Serif KR', 'Apple SD Gothic Neo', serif;
+  --font-lyric: 'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
   --lyric-weight: 700;
-  --lyric-tracking: -0.035em;
-  --lyric-leading: 1.42;
-  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
-  --wordmark-style: normal;
-  --wordmark-size: 1.6rem;
-  --eyebrow-tracking: 0.2em;
-  --eyebrow-size: 0.6875rem;
-  --display-weight: 700;
-  --display-tracking: -0.045em;
-  --display-leading: 1.24;
+  --lyric-leading: 1.4;
+  --lyric-tracking: -0.03em;
+  --lyric-rest-scale: 1;
+  --intro-rest-opacity: 1;
 
-  --radius-card: 4px;
-  --radius-btn: 4px;
-  --radius-cover: 2px;
-  --radius-chip: 3px;
+  --font-display: 'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --font-wordmark: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  --wordmark-style: italic;
+  --wordmark-weight: 400;
+  --wordmark-size: 1.5rem;
+  --wordmark-tracking: -0.025em;
+  --font-eyebrow: 'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', sans-serif;
+  --eyebrow-style: normal;
+  --eyebrow-size: 0.8125rem;
+  --eyebrow-weight: 600;
+  --eyebrow-tracking: 0;
+  --eyebrow-case: none;
+  --display-weight: 600;
+  --display-tracking: -0.04em;
+  --display-leading: 1.2;
+
+  --radius-card: 16px;
+  --radius-btn: 14px;
+  --radius-note: 12px;
+  --radius-cover: 10px;
+  --radius-chip: 7px;
+  --radius-sheet: 22px;
+  --radius-tile: 16px;
+  --list-gap: 10px;
+
+  --shadow-card: 0 1px 2px rgba(46, 33, 27, 0.04), 0 10px 22px -18px rgba(46, 33, 27, 0.35);
+  --shadow-card-hover: 0 1px 2px rgba(46, 33, 27, 0.05), 0 14px 26px -18px rgba(46, 33, 27, 0.45);
+  --shadow-player: 0 0 0 1px rgba(46, 33, 27, 0.14), 0 18px 34px -24px rgba(46, 33, 27, 0.45);
+  --shadow-accent: none;
+  --shadow-cover: 0 0 0 1px rgba(46, 33, 27, 0.1);
+  --shadow-seg: 0 0 0 1px rgba(46, 33, 27, 0.36), 0 2px 5px -2px rgba(46, 33, 27, 0.4);
+  --shadow-sheet: 0 -18px 50px -22px rgba(46, 33, 27, 0.4);
+  --shadow-toast: 0 14px 32px -16px rgba(46, 33, 27, 0.5);
+  --seg-on: #fffefb;
+  --player-bg: #2e211b;
+
+  --ticket-bg: #fdfbf6;
+  --ticket-text: #2e211b;
+  --ticket-muted: #6b5d52;
+  --ticket-line: rgba(46, 33, 27, 0.2);
+  --ticket-accent: #2e211b;
+  --ticket-radius: 16px;
+  --stamp-rotate: -4deg;
+  --stamp-weight: 700;
+  --scrim: rgba(46, 33, 27, 0.4);
+  --scrim-strong: #2e211b;
+  --ending-text: #f5f2ea;
+  --ending-line: rgba(245, 242, 234, 0.4);
+  --toast-bg: #2e211b;
+  --toast-text: #fdfbf6;
+}
+
+/* The highlighter follows the song: butter grows under each sung syllable, left to right.
+   The band sits under the lower half of the glyphs and follows the text onto a second row;
+   weight, size and wrapping never change. When the line ends the band sinks away. */
+[data-theme='butter'] .line .ch {
+  background: linear-gradient(var(--butter), var(--butter)) no-repeat 0 300% / 0% 52%;
+  transition: color 0.24s linear, background-position 0.3s ease-in, background-size 0s linear 0.3s;
+}
+[data-theme='butter'] .line.is-active .ch {
+  background-position: 0 87.5%;
+  transition: color 0.24s linear, background-position 0s, background-size 0s;
+}
+[data-theme='butter'] .line.is-active .ch.is-sung {
+  background-size: 100% 52%;
+  transition: color 0.24s linear, background-position 0s, background-size 0.24s linear;
+}
+/* Carry the stroke across the space before each word: padding and margin cancel out, and it
+   reaches leftwards only, so no glyph moves and the panel never gets wider. */
+[data-theme='butter'] .line .w:not(:first-child) > .ch:first-child {
+  padding-left: 0.25em;
+  margin-left: -0.25em;
+}
+/* An instrumental break: the same band waits under the three dots and counts in with them. */
+[data-theme='butter'] .line--wait.is-active {
+  background: linear-gradient(var(--butter), var(--butter)) no-repeat 0 58% / 2.3em 0.34em;
+  transition: opacity 0.4s ease, background-size 0.3s ease;
+}
+[data-theme='butter'] .line--wait.is-active[data-count='2'] {
+  background-size: 1.44em 0.34em;
+}
+[data-theme='butter'] .line--wait.is-active[data-count='1'] {
+  background-size: 0.58em 0.34em;
+}
+
+/* The same stroke once per screen: under the question at home, on the label of a song that
+   has no lyrics yet, and under the song title on the ticket. */
+[data-theme='butter'] .hero__line {
+  background: linear-gradient(var(--butter), var(--butter)) no-repeat 0 82% / 100% 0.62em;
+}
+[data-theme='butter'] .stageempty .eyebrow {
+  background: linear-gradient(var(--butter), var(--butter)) no-repeat 0 82% / 100% 44%;
+  color: var(--text);
+}
+[data-theme='butter'] .ticket__title {
+  text-decoration-line: underline;
+  text-decoration-color: var(--butter);
+  text-decoration-thickness: 0.5em;
+  text-underline-offset: -0.36em;
+  text-decoration-skip-ink: none;
+}
+[data-theme='butter'] .ticket__stamp {
+  border-color: transparent;
+  border-radius: 3px 7px 4px 8px;
+  background: var(--butter);
+  letter-spacing: 0.04em;
+}
+
+[data-theme='butter'] .songcard__no {
+  color: var(--text-2);
+  font: italic 400 1rem/1 var(--font-wordmark);
+}
+
+/* One butter button on the chocolate ending, and a paler mark where the sync is shifted. */
+[data-theme='butter'] .ending__actions .btn--primary {
+  background: var(--butter);
+  color: var(--text);
+}
+[data-theme='butter'] .iconbtn.is-set {
+  background: var(--accent-soft);
+}
+
+/* The picker swatch shows the highlighter: a butter block behind the sung part of the bar. */
+[data-theme='butter'].themeopt__swatch {
+  background: linear-gradient(var(--butter), var(--butter)) no-repeat 0 39px / 44.1% 15px content-box, var(--bg);
+}
+[data-theme='butter'].themeopt__swatch b {
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-theme='butter'] .line .ch {
+    transition: none !important;
+  }
+}
+
+/* ---------- 매거진 : magazine ---------- */
+/* A white spread: black type, hairline rules, square corners, one chili red for "now". */
+
+[data-theme='magazine'] {
+  --scheme: light;
+  --bg: #ffffff;
+  --bg-layers: none;
+  --cover-opacity: 0;
+  --cover-blur: 0px;
+  --cover-saturate: 1;
+  --cover-blend: normal;
+  --wash: none;
+  --grain: 0;
+  --grain-blend: normal;
+
+  --surface: #ffffff;
+  --surface-2: #f5f5f5;
+  --surface-hover: #f7f7f7;
+  --sheet: #ffffff;
+  --glass: none;
+  --line: #e2e2e2;
+  --line-strong: #c8c8c8;
+  --hover: rgba(17, 17, 17, 0.06);
+
+  --text: #111111;
+  --text-2: #555555;
+  --text-3: #6b6b6b;
+
+  --accent: #d62b1f;
+  --on-accent: #ffffff;
+  --accent-soft: #f5f5f5;
+  --accent-ink: #c8281d;
+  --seek: #d62b1f;
+  --focus: #d62b1f;
+  --thumb-ring: none;
+  --mark-ring: none;
+
+  /* Black, then greys: sung; still to sing (the rest of this line, and a shade lighter the
+     lines to come); gone. */
+  --lyric-sung: #000000;
+  --lyric-active: #666666;
+  --lyric-next: #808080;
+  --lyric-past: #b0b0b0;
+  --glow: none;
+  --lyric-weight: 700;
+  --lyric-leading: 1.36;
+  --lyric-tracking: -0.03em;
+  --lyric-rest-scale: 1;
+  --intro-rest-opacity: 1;
+
+  --font-display: 'Noto Serif KR', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
+  --font-lyric: var(--font-sans);
+  --font-wordmark: 'Noto Serif KR', Georgia, 'Times New Roman', serif;
+  --wordmark-style: normal;
+  --wordmark-weight: 700;
+  --wordmark-size: 1.3125rem;
+  --wordmark-tracking: -0.035em;
+  --font-eyebrow: 'Noto Serif KR', 'Nanum Myeongjo', AppleMyungjo, Batang, serif;
+  --eyebrow-style: normal;
+  --eyebrow-size: 0.8125rem;
+  --eyebrow-weight: 700;
+  --eyebrow-tracking: -0.01em;
+  --eyebrow-case: none;
+  --display-weight: 600;
+  --display-tracking: -0.03em;
+  --display-leading: 1.26;
+
+  --radius-card: 0px;
+  --radius-btn: 0px;
+  --radius-cover: 0px;
+  --radius-chip: 0px;
+  --radius-note: 0px;
+  --radius-sheet: 0px;
+  --radius-tile: 0px;
   --list-gap: 0px;
 
   --shadow-card: none;
-  --shadow-player: 0 0 0 1px rgba(31, 27, 22, 0.5);
+  --shadow-card-hover: none;
+  --shadow-player: none;
   --shadow-accent: none;
-  --shadow-seg: 0 0 0 1px rgba(31, 27, 22, 0.3);
+  --shadow-cover: none;
+  --shadow-sheet: none;
+  --shadow-toast: none;
 
-  --ticket-bg: #f8f4ec;
-  --ticket-text: #1f1b16;
-  --ticket-muted: #7a7064;
-  --ticket-line: rgba(31, 27, 22, 0.24);
-  --ticket-accent: #a8391f;
-  --ticket-radius: 6px;
-  --scrim: rgba(31, 27, 22, 0.4);
-  --scrim-strong: rgba(31, 27, 22, 0.66);
-  --toast-bg: #1f1b16;
-  --toast-text: #f8f4ec;
+  /* MR/원곡, the lyric size and the studio steps are tabs on a hairline: the choice is an ink rule. */
+  --seg-pad: 0px;
+  --seg-on: transparent;
+  --seg-on-text: var(--text);
+  --shadow-seg: 0 1px 0 var(--text), inset 0 -1px 0 var(--text);
+  --step-bg: transparent;
+
+  --ticket-bg: #111111;
+  --ticket-text: #ffffff;
+  --ticket-muted: #a6a6a6;
+  --ticket-line: rgba(255, 255, 255, 0.26);
+  --ticket-accent: #d62b1f;
+  --ticket-radius: 0px;
+  --ticket-notch: -1px; /* below zero: no notch, and no pinhole where one would be */
+  --stamp-rotate: 0deg;
+  --scrim: rgba(17, 17, 17, 0.46);
+  --scrim-strong: #ffffff;
+  --ending-text: #111111;
+  --ending-line: #111111;
+  --toast-bg: #111111;
+  --toast-text: #ffffff;
 }
 
-/* ---------- 스포트라이트 : spotlight ---------- */
+/* Controls are drawn in ink. The red is kept for what is happening now. */
+[data-theme='magazine'] :is(.btn--primary, .playbtn, .chip--accent, .tapbtn.is-armed) {
+  background: var(--text);
+  color: var(--bg);
+}
+[data-theme='magazine'] :is(.btn:not(.btn--quiet), .studio__text, .tapbtn:not(.is-armed), .sheet__panel) {
+  border-color: var(--text);
+}
+[data-theme='magazine'] :is(.seg, .steps) {
+  border-color: transparent transparent var(--line-strong);
+  background: none;
+}
+[data-theme='magazine'] .steps__n,
+[data-theme='magazine'] .steps__tab.is-on .steps__n {
+  background: none;
+  color: inherit;
+  font: 700 0.8125rem/1 var(--font-display);
+}
+[data-theme='magazine'] .themeopt[aria-checked='true'] {
+  border-color: var(--text);
+  box-shadow: 0 0 0 1px var(--text);
+}
+[data-theme='magazine'] :is(kbd, code) { border-radius: 0; }
 
-[data-theme='spotlight'] {
-  --scheme: dark;
-  --bg: #120e0c;
-  --bg-layers: radial-gradient(90% 60% at 50% -12%, rgba(255, 190, 120, 0.3) 0%, rgba(255, 190, 120, 0) 62%),
-    radial-gradient(70% 50% at 50% 112%, rgba(120, 40, 60, 0.34) 0%, rgba(120, 40, 60, 0) 70%);
-  --cover-opacity: 0.34;
-  --cover-blur: 72px;
-  --cover-saturate: 1.3;
-  --cover-blend: screen;
-  --wash: linear-gradient(180deg, rgba(18, 14, 12, 0.3), rgba(18, 14, 12, 0.72));
-  --grain: 0.4;
-  --grain-blend: overlay;
+/* One serif at a time: under a serif headline the kicker is set in the sans, all of it in ink. */
+[data-theme='magazine'] .hero .eyebrow {
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+[data-theme='magazine'] .hero__mark { color: inherit; }
 
-  --surface: rgba(255, 238, 214, 0.06);
-  --surface-2: rgba(255, 238, 214, 0.08);
-  --surface-hover: rgba(255, 238, 214, 0.1);
-  --sheet: #1d1714;
-  --glass: blur(18px);
-  --line: rgba(255, 232, 204, 0.12);
-  --line-strong: rgba(255, 232, 204, 0.24);
-  --hover: rgba(255, 232, 204, 0.1);
+/* 선곡 as a table of contents: one heavy rule, then hairline rows with serif numerals. */
+[data-theme='magazine'] .sectionhead { position: relative; }
+[data-theme='magazine'] .sectionhead::before {
+  content: '';
+  position: absolute;
+  inset: -14px 0 auto;
+  height: 2px;
+  background: var(--text);
+}
+[data-theme='magazine'] .songcard { border-width: 0 0 1px; }
+[data-theme='magazine'] .songcard__no {
+  color: var(--text);
+  font: 700 0.9375rem/1 var(--font-display);
+}
 
-  --text: #f6ecdf;
-  --text-2: #b8a996;
-  --text-3: #8f8171;
+/* The kicker rule. A short red rule sits over the line being sung, then grows with the sung
+   part: every sung glyph draws it from its own right edge back past the start of its row, so
+   the pieces lie on top of each other as one mark, and the line clips it at its left edge. */
+[data-theme='magazine'] .line.is-active { overflow-x: clip; }
+[data-theme='magazine'] .line.is-active .ch { position: relative; }
+[data-theme='magazine'] .line.is-active .w:first-child > .ch:first-child::after,
+[data-theme='magazine'] .line.is-active .ch.is-sung::before {
+  content: '';
+  position: absolute;
+  top: -0.1em; /* on a wrapped line it has to stay clear of the row above */
+  left: 0;
+  width: 1.3em;
+  height: 2px;
+  background: var(--accent);
+}
+[data-theme='magazine'] .line.is-active .ch.is-sung::before {
+  left: auto;
+  right: 0;
+  width: 100vw;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme='magazine'] .line.is-active .ch.is-sung::before { animation: magazine-rule 0.24s linear; }
+}
+@keyframes magazine-rule {
+  from { clip-path: inset(0 1em 0 0); }
+}
 
-  --accent: #f0b468;
-  --on-accent: #23160a;
-  --accent-soft: rgba(240, 180, 104, 0.16);
-  --accent-ink: #f3c080;
-  --seek: #f0b468;
-  --focus: #f0b468;
+/* The seek bar is a 2px line with a playhead tick, painted inside the layout's own boxes. */
+[data-theme='magazine'] .seekbar::-webkit-slider-runnable-track { box-shadow: inset 0 1px var(--bg), inset 0 -1px var(--bg); }
+[data-theme='magazine'] .seekbar::-moz-range-track,
+[data-theme='magazine'] .seekbar::-moz-range-progress { box-shadow: inset 0 1px var(--bg), inset 0 -1px var(--bg); }
+[data-theme='magazine'] .seekbar::-webkit-slider-thumb {
+  border-radius: 0;
+  background: linear-gradient(to right, transparent 5px, var(--seek) 5px 9px, transparent 9px);
+}
+[data-theme='magazine'] .seekbar::-moz-range-thumb {
+  border-radius: 0;
+  background: linear-gradient(to right, transparent 5px, var(--seek) 5px 9px, transparent 9px);
+}
 
-  --lyric-sung: #ffe6bb;
-  --lyric-active: rgba(246, 236, 223, 0.52);
-  --lyric-next: rgba(246, 236, 223, 0.36);
-  --lyric-past: rgba(246, 236, 223, 0.2);
-  --glow: 0 0 26px rgba(255, 186, 104, 0.5);
+/* The ending is the one black page: a colophon card with a solid rule and a solid red flash. */
+[data-theme='magazine'] .ticket__tear {
+  border-top: 1px solid transparent;
+  background: linear-gradient(var(--ticket-line), var(--ticket-line)) center / calc(100% - 16px) 100% no-repeat border-box;
+}
+[data-theme='magazine'] .ticket__stamp {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 
-  --lyric-align: center;
-  --lyric-flex: center;
-  --lyric-origin: center center;
+/* The picker tile shows the page as it is: square bars and the red rule over the current one. */
+[data-theme='magazine'].themeopt__swatch i { border-radius: 0; }
+[data-theme='magazine'].themeopt__swatch i:nth-of-type(1) {
+  background: linear-gradient(var(--accent), var(--accent)) left bottom / 96% 3px no-repeat;
+}
 
-  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
+/* ---------- 리본 : ribbon ---------- */
+/* Ivory page, ribbon-black ink and hairlines, one ballet pink that is only ever a fill. */
+
+[data-theme='ribbon'] {
+  --scheme: light;
+  --bg: #fffbf8;
+  --bg-layers: none;
+  --cover-opacity: 0;
+  --cover-blur: 80px;
+  --cover-saturate: 1;
+  --cover-blend: normal;
+  --wash: none;
+  --grain: 0;
+  --grain-blend: normal;
+
+  --surface: #ffffff;
+  --surface-2: #f7eff0;
+  --surface-hover: transparent;
+  --sheet: #fffdfb;
+  --glass: none;
+  --line: #eadfe1;
+  --line-strong: #cfc3c6;
+  --hover: rgba(35, 29, 32, 0.06);
+
+  --text: #231d20;
+  --text-2: #5c4f54;
+  --text-3: #706267;
+
+  --accent: #e9a9bc;
+  --on-accent: #231d20;
+  --accent-soft: #f9e6eb;
+  --accent-ink: #231d20;
+  --accent-line: #231d20;
+  --seek: #231d20;
+  --thumb-ring: 0 0 0 1px #231d20;
+  --mark-ring: none;
+  --focus: #231d20;
+
+  --lyric-sung: #1a1517;
+  --lyric-active: #6e6166;
+  --lyric-next: #857a7e;
+  --lyric-past: #aca1a5;
+  --glow: none;
+  --intro-rest-opacity: 0.9;
+
+  --font-display: 'Gowun Batang', 'Noto Serif KR', 'Apple SD Gothic Neo', serif;
+  --font-lyric: var(--font-sans);
+  --lyric-weight: 700;
+  --lyric-tracking: -0.026em;
+  --lyric-leading: 1.36;
+  --lyric-rest-scale: 1;
+  --font-wordmark: 'Cormorant Garamond', 'Times New Roman', serif;
   --wordmark-style: italic;
-  --wordmark-size: 1.55rem;
-  --font-eyebrow: 'Instrument Serif', 'Times New Roman', serif;
-  --eyebrow-style: italic;
-  --eyebrow-size: 0.9375rem;
-  --eyebrow-weight: 400;
+  --wordmark-weight: 500;
+  --wordmark-size: 1.7rem;
+  --wordmark-tracking: -0.005em;
+  --font-eyebrow: var(--font-sans);
+  --eyebrow-style: normal;
+  --eyebrow-size: 0.8125rem;
+  --eyebrow-weight: 600;
+  --eyebrow-tracking: 0.01em;
+  --eyebrow-case: none;
+  --display-weight: 700;
+  --display-tracking: -0.03em;
+  --display-leading: 1.28;
+  --mark-style: italic;
+
+  --radius-card: 6px;
+  --radius-btn: 999px;
+  --radius-cover: 3px;
+  --radius-chip: 999px;
+  --radius-note: 6px;
+  --radius-sheet: 14px;
+  --radius-tile: 10px;
+  --list-gap: 8px;
+
+  --shadow-card: none;
+  --shadow-card-hover: none;
+  --shadow-player: 0 0 0 1px #231d20;
+  --shadow-accent: inset 0 0 0 1px #231d20;
+  --shadow-cover: 0 0 0 2px #fffbf8, 0 0 0 3px #231d20;
+  --shadow-seg: 0 0 0 1px #231d20;
+  --shadow-sheet: none;
+  --seg-on: #ffffff;
+  --seg-on-text: #231d20;
+
+  --ticket-bg: #ffffff;
+  --ticket-text: #231d20;
+  --ticket-muted: #706267;
+  --ticket-line: #d9cdd0;
+  --ticket-accent: #231d20;
+  --ticket-radius: 4px;
+  --ticket-notch: 0;
+  --stamp-rotate: -4deg;
+  --stamp-weight: 700;
+  --scrim: rgba(35, 29, 32, 0.42);
+  --scrim-strong: #fcf1f3;
+  --ending-text: #231d20;
+  --ending-line: #231d20;
+  --toast-bg: #231d20;
+  --toast-text: #fffbf8;
+
+  /* The bow: line-drawn in one stroke weight. Its colours are written into the picture. */
+  --bow: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 52 34' fill='%23e9a9bc' stroke='%23231d20' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M26 14C19 3 5 1 4 12c-1 10 13 9 22 2z'/><path d='M26 14c7-11 21-13 22-2 1 10-13 9-22 2z'/><path fill='none' d='M25 16c-3 6-7 11-12 15M27 16c3 6 7 11 12 15'/><circle cx='26' cy='14' r='3.4'/></svg>");
+}
+
+/* The one bow in the theme is the brand mark; the picker's swatch carries it too. */
+[data-theme='ribbon'] .brand__mark {
+  width: 26px;
+  height: 17px;
+  border-radius: 0;
+  background: var(--bow) center / contain no-repeat;
+}
+[data-theme='ribbon'].themeopt__swatch { box-shadow: inset 0 0 0 1px var(--text); }
+[data-theme='ribbon'].themeopt__swatch b {
+  width: 24px;
+  border-radius: 0;
+  background: var(--bow) center / contain no-repeat;
+}
+
+/* A recital programme: rows on a dotted thread under one black rule. */
+[data-theme='ribbon'] .songcard {
+  border-width: 0 0 2px;
+  border-style: dotted;
+  border-color: var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+}
+[data-theme='ribbon'] .sectionhead { border-bottom-color: var(--text); }
+
+/* Latin labels, song numbers and the question mark borrow the wordmark's italic. */
+[data-theme='ribbon'] :is(.hero__mark, .lyrics__intro .eyebrow, .stageempty .eyebrow, .songcard__no) {
+  font-family: 'Cormorant Garamond', 'Times New Roman', serif;
+  font-size: 1.0625rem;
+  font-style: italic;
+  font-weight: 500;
+  font-variant-numeric: lining-nums;
+}
+[data-theme='ribbon'] .hero__title .hero__mark {
+  font-size: 1.2em;
+  font-weight: 700;
+  line-height: 0;
+}
+
+/* Pearls: pink with an ink ring. One between the eyebrow's two halves, three that wait through
+   an interlude, and one strung under each syllable as it is sung (the inline padding only gives
+   the pearl room to be painted; it moves nothing). */
+[data-theme='ribbon'] .eyebrow__dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 2px var(--text);
+  opacity: 1;
+}
+[data-theme='ribbon'] .dot {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+[data-theme='ribbon'] .line.is-active .ch.is-sung {
+  padding-bottom: 0.2em;
+  background: radial-gradient(circle, var(--accent) 0 0.07em, var(--text) 0.075em 0.1em, transparent 0.11em) 50% 100% / 0.24em 0.24em no-repeat;
+}
+
+/* Black piping: every pill is edged with an ink hairline (the round play button gets its edge
+   from --shadow-accent), and the tap ring is pink with an ink edge. */
+[data-theme='ribbon'] :is(.btn:not(.btn--quiet), .tapbtn.is-armed) {
+  border-color: var(--text);
+  box-shadow: none;
+}
+[data-theme='ribbon'] .btn:not(.btn--primary, .btn--quiet) { background: transparent; }
+[data-theme='ribbon'].needs-tap .playercard {
+  outline-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--text);
+}
+[data-theme='ribbon'] .sheet__panel { border-color: var(--text); }
+
+/* The seek bar: a 2px black thread with a pink bead. The input keeps its size. */
+[data-theme='ribbon'] .seekbar::-webkit-slider-runnable-track {
+  background-position: center;
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+}
+[data-theme='ribbon'] .seekbar::-moz-range-track,
+[data-theme='ribbon'] .seekbar::-moz-range-progress {
+  height: 2px;
+}
+[data-theme='ribbon'] .seekbar::-webkit-slider-thumb { background: var(--accent); }
+[data-theme='ribbon'] .seekbar::-moz-range-thumb { background: var(--accent); }
+
+/* The ending ticket: a card in an ink hairline with a scalloped hem, one eyelet per scallop, a
+   dotted seam and the stamp as a pink satin label. --cut is the mask: the card down to the hem
+   plus a row of half discs, added together (no side notches: --ticket-notch is 0). */
+[data-theme='ribbon'] .ticket {
+  --hem: left bottom / 14px 7px round no-repeat;
+  --cut: linear-gradient(#000, #000) top / 100% calc(100% - 6.5px) no-repeat, radial-gradient(circle at 50% 0, #000 6.7px, transparent 7.2px) var(--hem);
+  border-radius: var(--ticket-radius) var(--ticket-radius) 0 0;
+  background: radial-gradient(circle at 50% 0, transparent 5.5px, var(--ticket-text) 5.9px 7px, transparent 7.1px) var(--hem),
+    radial-gradient(circle, var(--ticket-text) 1.1px, transparent 1.6px) left bottom 9px / 14px 5px round no-repeat, var(--ticket-bg);
+  box-shadow: inset 1px 0 var(--ticket-text), inset -1px 0 var(--ticket-text), inset 0 1px var(--ticket-text);
+  -webkit-mask: var(--cut);
+  -webkit-mask-composite: source-over;
+  mask: var(--cut);
+  mask-composite: add;
+}
+[data-theme='ribbon'] .ticket__tear { border-top-style: dotted; }
+[data-theme='ribbon'] .ticket__stamp {
+  border-width: 1px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* ---------- 스크랩북 : scrap ----------
+ * Paper, ink and one fountain pen. Solid fills are ink (buttons, play); the pen is blue and it
+ * draws: the stroke under what has been sung, the seek bar, the question mark, the signature.
+ * File tabs on the song cards, a ticket stub with one red rubber stamp.
+ */
+
+[data-theme='scrap'] {
+  --scheme: light;
+  --bg: #f2f3ef;
+  --bg-layers: radial-gradient(rgba(31, 31, 31, 0.15) 0.7px, rgba(31, 31, 31, 0) 1.2px) 10px 10px / 20px 20px;
+  --cover-opacity: 0;
+  --cover-blur: 60px;
+  --cover-saturate: 1;
+  --cover-blend: normal;
+  --wash: none;
+  --grain: 0;
+  --grain-blend: multiply;
+
+  --surface: #fdfefc;
+  --surface-2: #e8eae5;
+  --surface-hover: #ffffff;
+  --sheet: #f9faf7;
+  --glass: none;
+  --line: #d5d8d1;
+  --line-strong: #b2b6ad;
+  --hover: rgba(31, 31, 31, 0.06);
+
+  --text: #1f1f1f;
+  --text-2: #50534c;
+  --text-3: #62665d;
+
+  /* Solid fills are ink. --pen is the one colour: a line, handwriting, or a pale wash of itself. */
+  --pen: #006fa8;
+  --accent: #1f1f1f;
+  --on-accent: #fdfefc;
+  --accent-soft: rgba(0, 111, 168, 0.12);
+  --accent-ink: #00608f;
+  --accent-line: var(--pen);
+  --seek: var(--pen);
+  --seek-track: rgba(31, 31, 31, 0.16);
+  --focus: var(--pen);
+  --mark-ring: none;
+
+  --lyric-sung: #1f1f1f;
+  --lyric-active: #5f625b;
+  --lyric-next: #7b7f77;
+  --lyric-past: #a2a69d;
+  --glow: none;
+  --lyric-weight: 700;
+  --lyric-leading: 1.4;
+  --lyric-tracking: -0.025em;
+  --lyric-rest-scale: 0.96;
+  --intro-rest-opacity: 1;
+
+  --font-display: var(--font-sans);
+  --font-lyric: var(--font-sans);
+  --font-mono: 'DM Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, var(--font-sans);
+  --font-hand: 'Nanum Pen Script', var(--font-sans);
+  --font-wordmark: var(--font-mono);
+  --wordmark-style: normal;
+  --wordmark-weight: 500;
+  --wordmark-size: 1.0625rem;
+  --wordmark-tracking: -0.04em;
+  --font-eyebrow: var(--font-sans);
+  --eyebrow-style: normal;
+  --eyebrow-size: 0.8125rem;
+  --eyebrow-weight: 600;
+  --eyebrow-tracking: 0;
+  --eyebrow-case: none;
+  --display-weight: 700;
+  --display-tracking: -0.035em;
+  --display-leading: 1.2;
+
+  --radius-card: 6px;
+  --radius-btn: 6px;
+  --radius-cover: 3px;
+  --radius-chip: 3px;
+  --radius-note: 6px;
+  --radius-sheet: 10px;
+  --radius-tile: 9px;
+  --list-gap: 24px;
+
+  --shadow-card: none;
+  --shadow-card-hover: 0 10px 18px -14px rgba(31, 31, 31, 0.4);
+  --shadow-player: 0 0 0 1px rgba(31, 31, 31, 0.12), 0 14px 22px -16px rgba(31, 31, 31, 0.45);
+  --shadow-accent: none;
+  --shadow-cover: 0 0 0 1px rgba(31, 31, 31, 0.1);
+  --shadow-seg: 0 0 0 1px #b2b6ad;
+  --seg-on: #fdfefc;
+
+  --ticket-bg: #fdfefc;
+  --ticket-text: #1f1f1f;
+  --ticket-muted: #62665d;
+  --ticket-line: rgba(31, 31, 31, 0.22);
+  --ticket-accent: #c2351f; /* the rubber stamp: its own ink, and the only red on the page */
+  --ticket-radius: 4px;
+  --scrim: rgba(36, 39, 34, 0.42);
+  --scrim-strong: #f2f3ef;
+  --ending-text: #1f1f1f;
+  --ending-line: #b2b6ad;
+  --toast-bg: #1f1f1f;
+  --toast-text: #f2f3ef;
+}
+
+/* Typed, as on a ticket: its number, date and running time. And the studio's timecodes, which need fixed widths. */
+[data-theme='scrap'] :is(.ticket__no, .ticket__facts div:not(:last-child) dd, .syncrow__time, .syncrow__rest) {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+/* File tab on the top edge of each song card, stepping right in threes like dividers. A
+   pseudo-element in the gap between cards: the card and its number stay where the layout puts them. */
+[data-theme='scrap'] .songcard::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 14px;
+  width: 54px;
+  height: 10px;
+  border: solid;
+  border-width: 1px 1px 0;
+  border-color: inherit;
+  border-radius: 5px 5px 0 0;
+  background: #dbe7ec; /* a thin wash of the pen */
+}
+[data-theme='scrap'] li:first-child > .songcard::before { height: 7px; } /* clear of the rule above the list */
+[data-theme='scrap'] li:nth-child(3n + 2) > .songcard::before { left: 76px; }
+[data-theme='scrap'] li:nth-child(3n) > .songcard::before { left: 138px; }
+
+/* The pen. One stroke under the part of the line that has been sung; it grows with the song. */
+[data-theme='scrap'] .line.is-active .ch.is-sung { position: relative; }
+[data-theme='scrap'] .line.is-active .ch.is-sung::after {
+  content: '';
+  position: absolute;
+  inset: auto -1px -0.04em 0;
+  height: max(2px, 0.07em);
+  background: var(--pen);
+  transform-origin: left;
+  animation: scrap-pen 0.2s ease-out backwards;
+}
+/* ...and runs on through the space after a finished word, so it stays one stroke. */
+[data-theme='scrap'] .line.is-active .w:not(:last-child) > .ch.is-sung:last-child::after { right: -0.24em; }
+@keyframes scrap-pen {
+  from { transform: scaleX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme='scrap'] .line.is-active .ch.is-sung::after { animation: none; }
+}
+[data-theme='scrap'] :is(.brand__mark, .dot),
+[data-theme='scrap'].themeopt__swatch b { background: var(--pen); }
+[data-theme='scrap'] .hero__mark { font: 400 1.8em/0 var(--font-hand); vertical-align: -0.06em; }
+
+/* The picker's swatch shows the same thing: an ink bar with the pen under its sung part. */
+[data-theme='scrap'].themeopt__swatch i:nth-of-type(2) {
+  border-radius: 0;
+  background: linear-gradient(var(--pen), var(--pen)) 0 100% / 58% 2px no-repeat,
+    linear-gradient(to right, var(--lyric-sung) 58%, var(--lyric-active) 58%) 0 0 / 100% 6px no-repeat;
+}
+
+/* The dot grid goes fainter behind the lyrics. */
+[data-theme='scrap']:has(.app:not([data-view='home'])) .backdrop__base { opacity: 0.5; }
+
+/* Ticket stub on the paper page: a hairline that follows the punched notches, and a signature
+   in pen on a dashed line (a background, so the field keeps the layout's size). */
+[data-theme='scrap'] .ending::backdrop { background: var(--bg-layers, none), var(--scrim-strong, #f2f3ef); }
+[data-theme='scrap'] .ticket {
+  background: radial-gradient(circle at 0 var(--tear), transparent 10.2px, var(--ticket-line) 10.7px 11.5px, transparent 12px),
+    radial-gradient(circle at 100% var(--tear), transparent 10.2px, var(--ticket-line) 10.7px 11.5px, transparent 12px),
+    var(--ticket-bg);
+  box-shadow: inset 0 0 0 1px var(--ticket-line);
+}
+[data-theme='scrap'] .ticket__singer { align-content: end; }
+[data-theme='scrap'] .ticket__singer span { line-height: 1.2; }
+[data-theme='scrap'] .ticket__singer input {
+  background: repeating-linear-gradient(to right, var(--ticket-line) 0 4px, transparent 4px 7px) 0 calc(100% - 8px) / 100% 1px no-repeat;
+  color: var(--accent-ink);
+  font: 400 1.625rem/1 var(--font-hand);
+  font-synthesis: none;
+  letter-spacing: 0;
+}
+[data-theme='scrap'] .ticket__singer input:focus { border-bottom-color: transparent; background-image: linear-gradient(var(--pen), var(--pen)); }
+/* The stamp: double-ruled in its own red ink, the only thing on the page that is tilted. */
+[data-theme='scrap'] .ticket__stamp {
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px var(--ticket-bg), 0 0 0 3px var(--ticket-accent);
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+}
+
+/* ---------- 베리 나이트 : berry ----------
+   Velvet seats after the house lights go down: black plum, cream type and
+   one cherry. Cream is what you read and what you press; cherry is only ever
+   a fill. No glow, no gradient sweep, no glitter. */
+
+[data-theme='berry'] {
+  --scheme: dark;
+  --bg: #160913;
+  /* house lights: one soft lift from above, darkest at the edges */
+  --bg-layers: radial-gradient(130% 62% at 50% -8%, #2e1328 0%, rgba(46, 19, 40, 0.5) 40%, rgba(46, 19, 40, 0) 80%);
+  --cover-opacity: 0.2;
+  --cover-blur: 84px;
+  --cover-saturate: 1.3;
+  --cover-blend: normal;
+  --wash: linear-gradient(180deg, rgba(30, 11, 26, 0.86) 0%, rgba(22, 9, 19, 0.91) 50%, rgba(22, 9, 19, 0.95) 100%);
+  --grain: 0.03;
+  --grain-blend: screen;
+
+  --surface: #25111f;
+  --surface-2: #2b1425;
+  --surface-hover: #301729;
+  --sheet: #1d0c19;
+  --glass: none;
+  --line: #3a1c33;
+  --line-strong: #5b2a4c;
+  --hover: rgba(246, 239, 234, 0.08);
+
+  --text: #f6efea;
+  --text-2: #cbb0c2;
+  --text-3: #a68c9e;
+
+  /* cherry is a fill; where the layout writes with the accent, it writes in cream */
+  --accent: #c2183f;
+  --on-accent: #fffaf4;
+  --accent-soft: rgba(194, 24, 63, 0.2);
+  --accent-ink: #f6efea;
+  --accent-line: #f6efea;
+  --seek: #c2183f;
+  --focus: #b79ae0;
+  --mark-ring: none;
+  --thumb-ring: none;
+
+  --lyric-sung: #fffaf4;
+  --lyric-active: #a997a3;
+  --lyric-next: #82717b;
+  --lyric-past: #5e4e58;
+  --glow: none;
+  --lyric-weight: 700;
+  --lyric-leading: 1.36;
+  --lyric-tracking: -0.026em;
+  --lyric-rest-scale: 0.96;
+
+  --font-display: 'Noto Serif KR', 'Apple SD Gothic Neo', 'Malgun Gothic', serif;
+  --font-lyric: 'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --font-wordmark: 'Bodoni Moda', 'Times New Roman', serif;
+  --wordmark-style: italic;
+  --wordmark-weight: 600;
+  --wordmark-size: 1.5rem;
+  --wordmark-tracking: -0.005em;
+  --font-eyebrow: 'Bodoni Moda', 'Noto Serif KR', 'Times New Roman', serif;
+  --eyebrow-style: normal;
+  --eyebrow-size: 0.8125rem;
+  --eyebrow-weight: 500;
   --eyebrow-tracking: 0.02em;
   --eyebrow-case: none;
   --display-weight: 600;
+  --display-tracking: -0.035em;
+  --display-leading: 1.26;
+  --mark-style: italic;
+
+  /* one corner family */
+  --radius-card: 6px;
+  --radius-btn: 6px;
+  --radius-cover: 4px;
+  --radius-chip: 4px;
+  --radius-note: 6px;
+  --radius-sheet: 8px;
+  --radius-tile: 10px;
+  --list-gap: 8px;
 
   --shadow-card: none;
-  --shadow-player: 0 30px 70px -30px rgba(255, 170, 90, 0.45), 0 0 0 1px rgba(255, 232, 204, 0.1);
-  --shadow-accent: 0 0 34px -6px rgba(240, 180, 104, 0.7);
-  --shadow-seg: 0 1px 3px rgba(0, 0, 0, 0.5);
-  --seg-on: rgba(255, 238, 214, 0.16);
+  --shadow-card-hover: none;
+  --shadow-player: 0 0 0 1px rgba(246, 239, 234, 0.14), 0 26px 48px -28px rgba(0, 0, 0, 0.9);
+  --shadow-accent: none;
+  --shadow-cover: 0 0 0 1px rgba(246, 239, 234, 0.1);
+  --shadow-seg: none;
+  --seg-on: #f6efea;
+  --seg-on-text: #1d0c19;
+  --player-bg: #0d050b;
 
-  --ticket-bg: #f6ecdf;
-  --ticket-text: #23160a;
-  --ticket-muted: #86735d;
-  --ticket-line: rgba(35, 22, 10, 0.2);
-  --ticket-accent: #a5501a;
-  --scrim: rgba(8, 6, 5, 0.56);
-  --scrim-strong: rgba(8, 6, 5, 0.76);
-  --toast-bg: #f6ecdf;
-  --toast-text: #23160a;
+  --ticket-bg: #f6efea;
+  --ticket-text: #2a0f24;
+  --ticket-muted: #765c6c;
+  --ticket-line: rgba(42, 15, 36, 0.22);
+  --ticket-accent: #c2183f;
+  --ticket-radius: 6px;
+  --scrim: rgba(9, 3, 8, 0.62);
+  --scrim-strong: rgba(9, 3, 8, 0.95);
+  --ending-text: #f6efea;
+  --ending-line: rgba(246, 239, 234, 0.38);
+  --toast-bg: #f6efea;
+  --toast-text: #2a0f24;
 }
 
-/* ---------- 체리 키치 : kitsch ---------- */
+/* --- signature details --- */
 
-[data-theme='kitsch'] {
+/* Bodoni italic is for Latin only: the question mark, the Latin stage labels, the numerals. */
+[data-theme='berry'] .hero__mark,
+[data-theme='berry'] .lyrics__intro .eyebrow,
+[data-theme='berry'] .stageempty .eyebrow,
+[data-theme='berry'] .songcard__no {
+  font-family: 'Bodoni Moda', 'Times New Roman', serif;
+  font-style: italic;
+}
+
+[data-theme='berry'] .lyrics__intro .eyebrow,
+[data-theme='berry'] .stageempty .eyebrow {
+  font-size: 1rem;
+  letter-spacing: 0;
+}
+
+[data-theme='berry'] .songcard__no {
+  font-size: 1rem;
+  color: var(--text-2);
+}
+
+/* A recital programme rules its sections twice. */
+[data-theme='berry'] .sectionhead {
+  border-bottom: 3px double var(--line-strong);
+}
+
+[data-theme='berry'] .ticket__head {
+  border-bottom: 3px double var(--ticket-line);
+}
+
+[data-theme='berry'] .lyrics__credits {
+  color: var(--text-2);
+}
+
+/* Song cards are plush blocks, not outlined boxes. */
+[data-theme='berry'] .songcard {
+  border-color: transparent;
+}
+
+[data-theme='berry'] :is(.seg__btn, .steps__tab) {
+  border-radius: 4px;
+}
+
+/* Play is a cream disc, so it never argues with the red badge inside the player. */
+[data-theme='berry'] .playbtn {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* A badge is a cherry with a cream label. */
+[data-theme='berry'] .chip--accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* A nudged sync shows as a cherry disc behind its icon, not as a pink icon. */
+[data-theme='berry'] .iconbtn.is-set {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+[data-theme='berry'] ::selection {
+  background: #c2183f;
+  color: #fffaf4;
+}
+
+/* ---------- 물빛 : ice ---------- */
+/* Cold clear water at night. An ice-white page with midnight navy ink; whatever holds something
+   (a song, the controls, the ending) is a slab of midnight, and aqua is the one light on it.
+   One accent family: aqua #85ced1 as the fill, deep teal #1f6b76 where it is a line or text. */
+
+[data-theme='ice'] {
   --scheme: light;
-  --bg: #fff3ee;
-  --bg-layers: radial-gradient(#ffd3dd 1.6px, rgba(255, 211, 221, 0) 2px) 0 0 / 22px 22px;
-  --cover-opacity: 0.14;
-  --cover-blur: 80px;
-  --cover-saturate: 1.4;
-  --cover-blend: multiply;
+  --bg: #f3f7fa;
+  --bg-layers: none;
+  --cover-opacity: 0;
+  --cover-blur: 72px;
+  --cover-saturate: 1;
+  --cover-blend: normal;
   --wash: none;
-  --grain: 0.12;
-  --grain-blend: multiply;
+  --grain: 0;
+  --grain-blend: normal;
 
-  --surface: #fffaf6;
-  --surface-2: #ffe7ea;
+  --surface: #ffffff;
+  --surface-2: #e7eef4;
   --surface-hover: #ffffff;
-  --sheet: #fffaf6;
+  --sheet: #fbfdfe;
   --glass: none;
-  --line: #2a1a1e;
-  --line-strong: #2a1a1e;
-  --hover: rgba(226, 42, 74, 0.1);
+  --line: #d9e3ec;
+  --line-strong: #bccbd9;
+  --hover: rgba(20, 33, 58, 0.06);
 
-  --text: #2a1a1e;
-  --text-2: #6d4f56;
-  --text-3: #a08088;
+  --text: #14213a;
+  --text-2: #475870;
+  --text-3: #5b6b82;
 
-  --accent: #e22a4a;
-  --on-accent: #fffaf6;
-  --accent-soft: #ffd3dd;
-  --accent-ink: #c01c3a;
-  --seek: #e22a4a;
-  --focus: #2f4bff;
+  --accent: #85ced1;
+  --on-accent: #14213a;
+  --accent-soft: rgba(133, 206, 209, 0.3);
+  --accent-ink: #1f6b76;
+  --accent-line: #1f6b76;
+  --seek: #1f6b76;
+  --focus: #1f6b76;
+  --seg-on: #14213a;
+  --seg-on-text: #f3f7fa;
 
-  --lyric-sung: #e22a4a;
-  --lyric-active: #2a1a1e;
-  --lyric-next: rgba(42, 26, 30, 0.42);
-  --lyric-past: rgba(42, 26, 30, 0.24);
+  --lyric-sung: #14213a;
+  --lyric-active: #50617a;
+  --lyric-next: #74849c;
+  --lyric-past: #99a8bb;
   --glow: none;
-  --lyric-weight: 800;
+  --lyric-weight: 700;
+  --lyric-leading: 1.36;
+  --lyric-tracking: -0.03em;
+  --lyric-rest-scale: 0.95;
+  --intro-rest-opacity: 1;
 
-  --font-display: 'Bagel Fat One', var(--font-sans);
-  --font-wordmark: 'Bagel Fat One', var(--font-sans);
-  --wordmark-size: 1.3rem;
-  --display-weight: 400;
-  --display-tracking: -0.02em;
-  --display-leading: 1.22;
-  --eyebrow-tracking: 0.08em;
+  --font-body: 'Wanted Sans Variable', 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont,
+    'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif;
+  --font-display: var(--font-body);
+  --font-lyric: var(--font-body);
+  --font-wordmark: 'Instrument Serif', 'Times New Roman', serif;
+  --wordmark-style: italic;
+  --wordmark-size: 1.6rem;
+  --wordmark-tracking: -0.005em;
+  /* Latin labels and numerals take the wordmark's italic serif; Hangul falls through to the sans. */
+  --font-eyebrow: 'Instrument Serif', var(--font-body);
+  --eyebrow-style: italic;
+  --eyebrow-size: 0.9375rem;
+  --eyebrow-weight: 400;
+  --eyebrow-tracking: 0;
+  --eyebrow-case: none;
+  --mark-style: italic;
+  --display-weight: 600;
+  --display-tracking: -0.04em;
+  --display-leading: 1.2;
 
-  --radius-card: 20px;
-  --radius-cover: 12px;
+  --radius-card: 10px;
+  --radius-btn: 999px;
+  --radius-cover: 4px;
+  --radius-chip: 4px;
+  --radius-note: 10px;
+  --radius-sheet: 18px;
+  --radius-tile: 14px;
+  --list-gap: 14px;
 
-  --shadow-card: 4px 4px 0 #2a1a1e;
-  --shadow-card-hover: 6px 6px 0 #2a1a1e;
-  --shadow-player: 5px 5px 0 #2a1a1e, 0 0 0 1.5px #2a1a1e;
-  --shadow-accent: 3px 3px 0 #2a1a1e;
-  --shadow-seg: 0 0 0 1.5px #2a1a1e;
+  --shadow-card: none;
+  --shadow-card-hover: 0 16px 26px -20px rgba(20, 33, 58, 0.6);
+  --shadow-player: 0 0 0 1px rgba(20, 33, 58, 0.1), 0 20px 32px -24px rgba(20, 33, 58, 0.55);
+  --shadow-accent: none;
+  --shadow-cover: none;
+  --shadow-seg: none;
+  --shadow-sheet: 0 -18px 48px -24px rgba(20, 33, 58, 0.4);
+  --shadow-toast: 0 12px 28px -14px rgba(20, 33, 58, 0.5);
+  --player-bg: #14213a;
+  /* Drop and ripple: an aqua dot with one thin ring a little way out. */
+  --mark-ring: 0 0 0 3px #f3f7fa, 0 0 0 4px #85ced1;
+  --thumb-ring: 0 0 0 3px #f3f7fa, 0 0 0 4px #85ced1;
 
-  --ticket-bg: #fffaf6;
-  --ticket-text: #2a1a1e;
-  --ticket-muted: #8d6a72;
-  --ticket-line: rgba(42, 26, 30, 0.3);
-  --ticket-accent: #e22a4a;
-  --scrim: rgba(226, 42, 74, 0.3);
-  --scrim-strong: rgba(120, 16, 40, 0.62);
-  --toast-bg: #2a1a1e;
-  --toast-text: #fffaf6;
+  --ticket-bg: #ffffff;
+  --ticket-text: #14213a;
+  --ticket-muted: #5b6b82;
+  --ticket-line: #d3dee8;
+  --ticket-accent: #14213a;
+  --ticket-radius: 10px;
+  --stamp-rotate: -5deg;
+  --stamp-weight: 600;
+  --scrim: rgba(20, 33, 58, 0.38);
+  --scrim-strong: #0d1628;
+  --ending-text: #f3f7fa;
+  --ending-line: rgba(243, 247, 250, 0.4);
+  --toast-bg: #85ced1;
+  --toast-text: #14213a;
+
+  font-synthesis: none;
+}
+
+/* Midnight slabs. A song card, the stage's transport and the studio's tap button re-declare the
+   tokens their children read, so the layout's own rules paint them dark: nothing moves. */
+[data-theme='ice'] .songcard,
+[data-theme='ice'] .tapbtn,
+[data-theme='ice'] [data-view='stage'] .transport {
+  --bg: #14213a;
+  --surface: #14213a;
+  --surface-hover: #1b2c4b;
+  --surface-2: #2a364d;
+  --line: transparent;
+  --line-strong: #525d70;
+  --hover: rgba(243, 247, 250, 0.1);
+  --text: #f3f7fa;
+  --text-2: #b7c5d6;
+  --text-3: #94a5ba;
+  --accent-soft: #2a364d;
+  --accent-ink: #85ced1;
+  color: var(--text);
+}
+
+[data-theme='ice'] .tapbtn {
+  --surface-2: #14213a;
+  --line-strong: transparent;
+}
+
+[data-theme='ice'] .songcard__no {
+  color: #85ced1;
+  font-size: 1rem;
+}
+
+/* The dock: on the stage the transport's box is midnight, carried out to the screen edges by
+   two shadows. It stays inside the transport's own height, so it never reaches the lyrics. */
+[data-theme='ice'] [data-view='stage'] .transport {
+  --seek: #85ced1;
+  --seek-track: #455064;
+  --thumb-ring: 0 0 0 2px #14213a, 0 0 0 3px #85ced1;
+  --focus: #85ced1;
+  background: #14213a;
+  box-shadow: calc(-1 * var(--gutter)) 0 0 #14213a, var(--gutter) 0 0 #14213a;
+}
+
+/* Desktop and a phone on its side: the transport sits in a column, so the dock is a slab there. */
+@media (min-width: 960px) and (min-height: 561px), (max-height: 560px) and (min-width: 560px) {
+  [data-theme='ice'] [data-view='stage'] .transport {
+    border-radius: 10px;
+    box-shadow: -12px 0 0 #14213a, 12px 0 0 #14213a, -12px 12px 0 #14213a, 12px 12px 0 #14213a;
+  }
+}
+
+/* Drop and ripple, as on the brand mark and the seek thumb: the play button with one thin ring. */
+[data-theme='ice'] .playbtn {
+  box-shadow: 0 0 0 3px var(--bg), 0 0 0 4px #85ced1;
+}
+
+/* Waterline: one thin aqua line under the sung part, carried across the spaces between words. */
+[data-theme='ice'] .line.is-active .ch.is-sung {
+  position: relative;
+}
+
+[data-theme='ice'] .line.is-active .ch.is-sung::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.1em;
+  background: #85ced1;
+}
+
+[data-theme='ice'] .line.is-active .w:not(:last-child) > .ch.is-sung:last-child::after {
+  right: -0.24em;
+}
+
+/* The wordmark's italic serif, carried into the page: the hero mark and the ticket's labels
+   (the list numerals and the Latin eyebrows take it from the eyebrow tokens). */
+[data-theme='ice'] :is(.hero__mark, .ticket__no, .ticket__facts dt, .ticket__singer span) {
+  font-family: 'Instrument Serif', 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+[data-theme='ice'] .hero__title .hero__mark {
+  font-size: 1.28em; /* the serif is drawn smaller than the Hangul beside it */
+  line-height: 0;
+}
+
+[data-theme='ice'] :is(.ticket__no, .ticket__facts dt, .ticket__singer span) {
+  font-size: 0.9375rem;
+  line-height: 1.15;
+  text-transform: lowercase;
+}
+
+/* The ticket is white above the tear and water below it. --tear is the layout's own notch
+   height, so the surface stays on the notches whatever the layout does to the foot. */
+[data-theme='ice'] .ticket {
+  background-image: linear-gradient(transparent var(--tear), #85ced1 var(--tear));
+}
+
+[data-theme='ice'] .ticket__foot {
+  --ticket-muted: #14213a;
+}
+
+/* The stamp is a midnight drop with its ripple: no box. */
+[data-theme='ice'] .ticket__stamp {
+  border-radius: 999px;
+  background: #14213a;
+  box-shadow: 0 0 0 3px #85ced1, 0 0 0 4px rgba(20, 33, 58, 0.5);
+  color: #85ced1;
+}
+
+/* On the dark veil the focus ring is aqua: teal is only 2.6:1 there. */
+[data-theme='ice'] .ending__actions {
+  --focus: #85ced1;
+}
+
+/* The picker's swatch shows the dock. */
+[data-theme='ice'].themeopt__swatch {
+  background: linear-gradient(to top, #14213a 8px, transparent 8px), var(--bg);
 }

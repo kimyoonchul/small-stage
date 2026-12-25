@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="ko" data-theme="aura" data-lyric-size="m">
+<html lang="ko" data-theme="butter" data-lyric-size="m">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>작은 무대 · small stage</title>
   <meta name="description" content="우리끼리 부르는 작은 노래방. 곡을 고르고, 차오르는 가사를 따라 불러 보세요.">
-  <meta name="theme-color" content="#f4ede8">
+  <meta name="theme-color" content="#f5f2ea">
   <!-- The YouTube player identifies the page it is embedded in by its referrer. Do not tighten this. -->
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta property="og:type" content="website">
@@ -28,7 +28,7 @@
   <script>
     // Pick the theme before the first paint: ?theme=, then the saved choice, then the default.
     (function () {
-      var known = ['aura', 'editorial', 'spotlight', 'kitsch'];
+      var known = ['butter', 'magazine', 'ribbon', 'scrap', 'berry', 'ice'];
       var pick = '';
       // ?theme= may sit before the hash or after it (#/s/song?theme=id); the one before the hash wins.
       // themeParams() in js/themes.js reads the address the same way.
@@ -100,7 +100,7 @@
     <main class="view home" id="viewHome">
       <section class="hero">
         <p class="eyebrow"><span class="js-sitename">작은 무대</span> <span class="eyebrow__dot" aria-hidden="true"></span> 우리끼리 노래방</p>
-        <h1 class="hero__title" tabindex="-1">오늘은 어떤 노래를 <br>불러 볼까요<span class="hero__mark" aria-hidden="true">?</span></h1>
+        <h1 class="hero__title" tabindex="-1">오늘은 어떤 노래를 <br><span class="hero__line">불러 볼까요<span class="hero__mark" aria-hidden="true">?</span></span></h1>
         <p class="hero__sub">곡을 고르면 가사가 노래를 따라 차올라요. 작게 불러도 괜찮아요, 여긴 우리끼리니까.</p>
       </section>
 

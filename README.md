@@ -57,17 +57,25 @@ node tools/add-song.mjs "https://www.youtube.com/watch?v=영상ID"
 
 ## 테마
 
-`data/songs.json`의 `site.theme`이 기본 테마입니다. 방문자는 오른쪽 위 팔레트 버튼으로 바꿀 수 있고,
-링크에 `?theme=spotlight`처럼 붙이면 그 테마로 열립니다. `#` 앞(`/?theme=spotlight#/s/<곡 id>`)에도, 곡 주소 뒤(`/#/s/<곡 id>?theme=spotlight`)에도 붙일 수 있고, 둘 다 있으면 `#` 앞의 것을 따릅니다.
+방문자는 오른쪽 위 팔레트 버튼으로 테마를 바꿀 수 있고, 링크에 `?theme=magazine`처럼 붙이면 그 테마로 열립니다.
+`#` 앞(`/?theme=magazine#/s/<곡 id>`)에도, 곡 주소 뒤(`/#/s/<곡 id>?theme=magazine`)에도 붙일 수 있고, 둘 다 있으면 `#` 앞의 것을 따릅니다.
 
 | id | 이름 | 분위기 |
 | --- | --- | --- |
-| `aura` | 오로라 | 빛이 번지는 파스텔, 유리처럼 맑게 |
-| `editorial` | 에디토리얼 | 크림 종이 위에 또박또박, 잡지처럼 |
-| `spotlight` | 스포트라이트 | 불 꺼진 객석, 나만 비추는 조명 |
-| `kitsch` | 체리 키치 | 스티커 붙인 다이어리처럼 발랄하게 |
+| `butter` | 버터 크림 (기본) | 크림색 종이에 버터색 형광펜이 노래를 따라 그어져요 |
+| `magazine` | 매거진 | 흰 지면에 검은 글자, 부르는 줄 위에 빨간 선이 자라요 |
+| `ribbon` | 리본 | 아이보리에 검은 선, 부른 글자마다 분홍 진주가 달려요 |
+| `scrap` | 스크랩북 | 점선 노트에 파란 펜, 끝나면 이름을 적은 티켓이 나와요 |
+| `berry` | 베리 나이트 | 어두운 자줏빛 밤 화면에 크림색 글자, 체리색은 조금만 써요 |
+| `ice` | 물빛 | 얼음빛 바탕에 남색 카드, 부른 글자 밑에 물빛 선이 차요 |
 
-테마는 `css/themes.css`의 색·글꼴 변수 묶음이라, 블록을 하나 복사해 고치고 `js/themes.js`와 `index.html`의 목록에 id를 더하면 새 테마가 됩니다.
+기본 테마는 세 곳에 적혀 있으니 함께 바꿔 주세요. 서로 다르면 `registry` 테스트가 알려 줍니다.
+
+- `data/songs.json`의 `site.theme`
+- `index.html` 둘째 줄의 `data-theme`
+- `index.html` 앞부분의 `theme-color` (`js/themes.js`에 적힌 그 테마의 `color`)
+
+테마는 `css/themes.css`의 색·글꼴 변수 묶음이라, 블록을 하나 복사해 고치고 `js/themes.js`와 `index.html`의 목록(`known`)에 id를 더하면 새 테마가 됩니다.
 
 ## 로컬에서 보기
 

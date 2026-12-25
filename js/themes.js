@@ -7,34 +7,60 @@ import { $, el, icon, openDialog, closeDialog, wireDialog } from './ui.js';
 
 export const THEMES = [
   {
-    id: 'aura',
-    name: '오로라',
-    desc: '빛이 번지는 파스텔, 유리처럼 맑게',
-    color: '#f4ede8',
-    fonts: ['https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap'],
-  },
-  {
-    id: 'editorial',
-    name: '에디토리얼',
-    desc: '크림 종이 위에 또박또박, 잡지처럼',
-    color: '#f3eee4',
+    id: 'butter',
+    name: '버터 크림',
+    desc: '크림빛 종이에 버터색 형광펜 한 줄',
+    color: '#f5f2ea',
     fonts: [
-      'https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Gowun+Batang:wght@400;700&display=swap',
+      'https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&display=swap',
     ],
   },
   {
-    id: 'spotlight',
-    name: '스포트라이트',
-    desc: '불 꺼진 객석, 나만 비추는 조명',
-    color: '#14100e',
-    fonts: ['https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap'],
+    id: 'magazine',
+    name: '매거진',
+    desc: '흰 지면에 검은 활자, 빨강은 한 점만',
+    color: '#ffffff',
+    fonts: ['https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200..900&display=swap'],
   },
   {
-    id: 'kitsch',
-    name: '체리 키치',
-    desc: '스티커 붙인 다이어리처럼 발랄하게',
-    color: '#fff3ee',
-    fonts: ['https://fonts.googleapis.com/css2?family=Bagel+Fat+One&display=swap'],
+    id: 'ribbon',
+    name: '리본',
+    desc: '검은 선과 분홍 리본 하나',
+    color: '#fffbf8',
+    fonts: [
+      'https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap',
+      'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300..700;1,300..700&display=swap',
+    ],
+  },
+  {
+    id: 'scrap',
+    name: '스크랩북',
+    desc: '점선 노트에 파란 펜 밑줄',
+    color: '#f2f3ef',
+    fonts: [
+      'https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&display=swap',
+      'https://fonts.googleapis.com/css2?family=Nanum+Pen+Script&display=swap',
+    ],
+  },
+  {
+    id: 'berry',
+    name: '베리 나이트',
+    desc: '벨벳 객석의 밤, 체리 한 알',
+    color: '#160913',
+    fonts: [
+      'https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200..900&display=swap',
+      'https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&display=swap',
+    ],
+  },
+  {
+    id: 'ice',
+    name: '물빛',
+    desc: '한밤의 맑은 물, 물빛 한 방울',
+    color: '#f3f7fa',
+    fonts: [
+      'https://cdn.jsdelivr.net/gh/wanteddev/wanted-sans@v1.0.3/packages/wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.min.css',
+      'https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap',
+    ],
   },
 ];
 

@@ -4,14 +4,22 @@
   Render it at 1200x630 with a headless browser:
 
     msedge --headless=new --hide-scrollbars --window-size=1200,630 --virtual-time-budget=12000 ^
-      --screenshot=assets/og.png "file:///<path>/tools/og.html?theme=aura"
+      --screenshot=assets/og.png "file:///<path>/tools/og.html?theme=butter"
 -->
-<html lang="ko" data-theme="aura">
+<html lang="ko" data-theme="butter">
 <head>
   <meta charset="utf-8">
   <title>og image</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Gowun+Batang:wght@400;700&family=Bagel+Fat+One&display=block">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,100..900;1,9..144,100..900&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200..900&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300..700;1,300..700&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nanum+Pen+Script&amp;display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..900;1,6..96,400..900&amp;display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/wanteddev/wanted-sans@v1.0.3/packages/wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.min.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;display=swap">
   <link rel="stylesheet" href="../css/themes.css">
   <script>
     (function () {
@@ -69,7 +77,7 @@
       line-height: 1.14;
       word-break: keep-all;
     }
-    h1 span { color: var(--accent-ink); }
+    h1 i { color: var(--accent-ink); font-style: normal; }
     .sub { color: var(--text-2); font-size: 32px; font-weight: 500; letter-spacing: -0.02em; }
     .card {
       display: grid;
@@ -94,7 +102,7 @@
     .line--past { color: var(--lyric-past); transform: scale(0.94); transform-origin: var(--lyric-origin, left center); }
     .line--next { color: var(--lyric-next); transform: scale(0.94); transform-origin: var(--lyric-origin, left center); }
     .line--now { color: var(--lyric-active); font-size: 46px; }
-    .line--now b { color: var(--lyric-sung); font-weight: inherit; text-shadow: var(--glow, none); }
+    .line--now .is-sung { color: var(--lyric-sung); text-shadow: var(--glow, none); }
     .dots { display: flex; gap: 14px; justify-content: var(--lyric-flex, flex-start); padding: 4px 0; }
     .dots i { width: 15px; height: 15px; border-radius: 50%; background: var(--lyric-sung); }
     .dots i:nth-child(2) { opacity: 0.55; }
@@ -107,15 +115,26 @@
   <div class="wrap">
     <div class="copy">
       <div class="brand"><span class="brand__mark"></span><span class="brand__word">small stage</span></div>
-      <h1>오늘은 내가<br>주인공<span>.</span></h1>
+      <h1>오늘은 내가<br><span class="hero__line">주인공<i>.</i></span></h1>
       <p class="sub">우리끼리 부르는 작은 노래방</p>
     </div>
     <div class="card">
       <div class="dots"><i></i><i></i><i></i></div>
       <p class="line line--past">작게 불러도 괜찮아요</p>
-      <p class="line line--now"><b>가사가 노래를</b> 따라</p>
+      <p class="line line--now is-active" data-sung="6">가사가 노래를 따라</p>
       <p class="line line--next">한 글자씩 차올라요</p>
     </div>
   </div>
+  <script>
+    // The spans js/stage.js makes, so that a theme's way of marking what has been sung shows here too.
+    document.querySelectorAll('[data-sung]').forEach(function (line) {
+      var left = Number(line.dataset.sung);
+      line.innerHTML = line.textContent.split(' ').map(function (word) {
+        return '<span class="w">' + Array.from(word, function (c) {
+          return '<span class="ch' + (left-- > 0 ? ' is-sung' : '') + '">' + c + '</span>';
+        }).join('') + '</span>';
+      }).join(' ');
+    });
+  </script>
 </body>
 </html>
