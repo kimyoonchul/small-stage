@@ -94,6 +94,7 @@ const state = {
   userShift: 0,
   preview: false,
   sample: false,
+  keepPlaying: false,
   scrubbing: false,
   played: 0,
   lastFrame: 0,
@@ -116,7 +117,11 @@ const stage = new Stage({
 const studio = new Studio({
   root: els.studioPanel,
   getPlayer: () => state.player,
-  onPreview: (song) => {
+  onPreview: (song, from) => {
+    // Start inside the click, where a phone still accepts it, a moment before the first line.
+    // The change of screen that follows must then leave the song running.
+    state.keepPlaying = true;
+    if (state.player) state.player.playFrom(from);
     location.hash = `#/s/${song.id}?draft=1`;
   },
 });
@@ -205,8 +210,10 @@ async function showPlay(view, song, params, token) {
 
   // Start the player without waiting for it: lyrics should not depend on YouTube being quick.
   const video = song.tracks[state.track];
+  const keepPlaying = state.keepPlaying && view === 'stage' && !songChanged;
+  state.keepPlaying = false;
   if (songChanged || cameFromHome) ensurePlayer(video, true);
-  else if (state.player) state.player.pause();
+  else if (state.player && !keepPlaying) state.player.pause();
   if (state.player && view !== 'studio') state.player.setRate(1);
   if (view === 'studio') studio.paintSpeed(Boolean(state.player && state.player.rate() < 1));
 

@@ -471,7 +471,8 @@ export class Studio {
   preview() {
     if (!this.hasTimedLines()) return;
     this.persist();
-    this.onPreview(this.song);
+    const first = this.lines.find((line) => line.t != null);
+    this.onPreview(this.song, first ? Math.max(0, first.t - 3) : 0);
   }
 
   async saveFile() {
