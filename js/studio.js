@@ -159,7 +159,8 @@ export class Studio {
     for (const tab of this.tabs) {
       const on = tab.dataset.stepTab === step;
       tab.classList.toggle('is-on', on);
-      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) tab.setAttribute('aria-current', 'step');
+      else tab.removeAttribute('aria-current');
     }
     for (const pane of this.panes) pane.hidden = pane.dataset.step !== step;
     if (step === 'sync') {
