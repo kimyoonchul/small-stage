@@ -22,6 +22,11 @@ body {
   min-height: 100%;
 }
 
+/* The stage and the studio are fixed views: a pull past the top must not reload the page mid-song. */
+html {
+  overscroll-behavior-y: none;
+}
+
 body {
   background: var(--bg);
   color: var(--text);
@@ -81,6 +86,16 @@ img {
 :focus-visible {
   outline: 2px solid var(--focus, var(--accent));
   outline-offset: 3px;
+}
+
+/* Places the page moves the focus to by itself so a screen reader reads on from there: the
+   song title on a new song, the ticket when the ending opens. They are not controls, and a
+   ring round the whole ticket would end up in the screenshot people are asked to take. */
+.deck:focus-visible,
+.nowplaying__title:focus-visible,
+.lyrics__title:focus-visible,
+.ticket:focus-visible {
+  outline: none;
 }
 
 .sprite {
@@ -219,7 +234,7 @@ img {
   height: 11px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
+  box-shadow: var(--mark-ring, 0 0 0 4px var(--accent-soft));
 }
 
 .brand__word {
@@ -251,6 +266,15 @@ img {
 
 .iconbtn.is-set {
   color: var(--accent-ink, var(--accent));
+}
+
+.iconbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.iconbtn:disabled:active {
+  transform: none;
 }
 
 @media (hover: hover) {
@@ -339,13 +363,43 @@ img {
   cursor: default;
 }
 
+/* Fingers get 44px to aim at without the controls taking 44px of a small screen: the extra
+   height is an invisible margin around the button, so the layout does not move. */
+@media (pointer: coarse) {
+  .btn--small,
+  .seg__btn,
+  .steps__tab,
+  .minibtn {
+    position: relative;
+  }
+
+  .btn--small::after,
+  .seg__btn::after,
+  .steps__tab::after,
+  .minibtn::after {
+    content: '';
+    position: absolute;
+    inset: -5px 0;
+  }
+
+  .minibtn::after {
+    inset: -6px -2px;
+  }
+
+  /* These sit on the bottom edge of a scrolling pane: the extra goes upwards only, into the
+     gap under the tap button, or the pane would gain a few pixels of scroll. */
+  .tapzone__tools .btn--small::after {
+    inset: -8px 0 0;
+  }
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  padding: 0 9px;
+  padding: var(--chip-pad, 0 9px);
   border-radius: var(--radius-chip, 999px);
-  border: 1px solid var(--line);
+  border: var(--chip-border, 1px solid var(--line));
   background: var(--chip, transparent);
   color: var(--text-2);
   font-size: 0.75rem;
@@ -368,7 +422,7 @@ img {
 
 .seg {
   display: inline-flex;
-  padding: 3px;
+  padding: var(--seg-pad, 3px);
   border-radius: var(--radius-btn);
   border: 1px solid var(--line);
   background: var(--surface-2);
@@ -380,7 +434,7 @@ img {
   min-height: 34px;
   padding: 0 14px;
   border: 0;
-  border-radius: calc(var(--radius-btn) - 3px);
+  border-radius: calc(var(--radius-btn) - var(--seg-pad, 3px));
   background: transparent;
   color: var(--text-2);
   font-size: 0.8125rem;
@@ -565,8 +619,20 @@ code {
 .songcard__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 24px; /* the height of the MR badge, so a card without one is no shorter */
   margin-top: 8px;
+}
+
+/* Only MR is a badge. The running time and the lyric status are plain small text, so the row
+   stays on one line on a phone and every card is the same height. */
+.songcard__chips .chip:not(.chip--accent) {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 500;
 }
 
 .songcard__go {
@@ -585,8 +651,22 @@ code {
 }
 
 .homefoot a {
+  /* inline padding adds nothing to the line, only to what a finger can hit */
+  padding: 15px 0;
   color: var(--text-2);
   text-underline-offset: 3px;
+}
+
+/* Phones: a tighter hero, so the song list starts higher on the first screen. */
+@media (max-width: 599px) {
+  .home {
+    padding-top: clamp(14px, 3.5vh, 40px);
+  }
+
+  .hero {
+    gap: 12px;
+    margin-bottom: clamp(24px, 4.5vh, 44px);
+  }
 }
 
 @media (max-width: 380px) {
@@ -600,6 +680,17 @@ code {
 
   .songcard__cover {
     width: 64px;
+  }
+}
+
+/* 320px: the arrow gives its column to the text, which keeps the details on one row. */
+@media (max-width: 339px) {
+  .songcard {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .songcard__go {
+    display: none;
   }
 }
 
@@ -629,7 +720,7 @@ code {
   min-height: 200px;
   overflow: hidden;
   border-radius: var(--radius-card);
-  background: #0b0b0c;
+  background: var(--player-bg, #0b0b0c);
   box-shadow: var(--shadow-player, 0 18px 40px -18px rgba(0, 0, 0, 0.45));
   transition: box-shadow 0.4s ease;
 }
@@ -685,8 +776,9 @@ code {
   grid-column: 1 / -1;
 }
 
-/* Beside a 200px player there is little room: the two versions share the column evenly. */
-@media (max-width: 959px) {
+/* Beside a 200px player there is little room: the two versions share the column evenly.
+   (Upright layout only: the same condition as the title rule near the end of this file.) */
+@media (max-width: 559px), (max-width: 959px) and (min-height: 561px) {
   .deck[data-shape='square'] .seg {
     display: flex;
     width: 100%;
@@ -700,8 +792,39 @@ code {
   }
 }
 
-/* Phones narrower than 340px: the player keeps its 200px, the details move underneath. */
-@media (max-width: 339px) {
+/* 320 to 339px wide: 72px is left beside the player. The details still fit there once the
+   switch stands one version above the other, and the lyrics keep the 54px a second row
+   under the player would cost. */
+@media (min-width: 320px) and (max-width: 339px) {
+  .deck[data-shape='square'] {
+    column-gap: 12px;
+  }
+
+  .deck[data-shape='square'] .nowplaying {
+    gap: 10px;
+  }
+
+  .deck[data-shape='square'] .nowplaying__title {
+    -webkit-line-clamp: 2;
+    font-size: 1rem;
+  }
+
+  .deck[data-shape='square'] .seg {
+    flex-direction: column;
+  }
+
+  .deck[data-shape='square'] .seg__btn {
+    flex: none;
+    min-height: 44px; /* stacked buttons cannot borrow height from each other */
+  }
+
+  .deck[data-shape='square'] .seg__btn::after {
+    content: none;
+  }
+}
+
+/* Narrower than 320px: the player keeps its 200px, the details move underneath. */
+@media (max-width: 319px) {
   .deck[data-shape='square'] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -740,17 +863,23 @@ code {
 }
 
 .needs-tap .playercard {
-  box-shadow: 0 0 0 3px var(--accent), var(--shadow-player, 0 18px 40px -18px rgba(0, 0, 0, 0.45));
+  box-shadow: 0 0 0 3px var(--accent-line, var(--accent)), var(--shadow-player, 0 18px 40px -18px rgba(0, 0, 0, 0.45));
 }
 
 .taphint,
 .playererror {
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--radius-note, 14px);
   background: var(--accent-soft);
   color: var(--accent-ink);
   font-size: 0.8125rem;
   font-weight: 600;
+}
+
+/* The two status lines stay in the page while empty; this is for a browser where the inline
+   display: contents that js/app.js gives them is not understood. */
+.taphint:empty {
+  display: none;
 }
 
 .playererror {
@@ -815,15 +944,18 @@ code {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 10px;
-  margin-top: 10px;
+  margin-top: 16px; /* clear of a ring or frame around the player above */
   padding: 8px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-note, 12px);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: 0.8125rem;
 }
 
 .stagenotice a {
+  /* 44px to aim at; the negative margin keeps the notice its own height */
+  margin: -12px 0;
+  padding: 12px 0;
   color: var(--text);
   font-weight: 600;
   text-underline-offset: 3px;
@@ -834,6 +966,7 @@ code {
   position: relative;
   flex: 1;
   min-height: 0;
+  overflow-x: hidden; /* overflow-y: auto alone would make the other axis scrollable too */
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -868,8 +1001,9 @@ code {
   transition: opacity 0.5s ease;
 }
 
+/* Receded once the singing starts, but the credits stay readable. */
 .lyrics:not(.is-before-start) .lyrics__intro {
-  opacity: 0.45;
+  opacity: var(--intro-rest-opacity, 0.75);
 }
 
 .lyrics__title {
@@ -921,9 +1055,19 @@ code {
   transform: none;
 }
 
+/* A word moves to the next row as one piece. Only a run wider than the whole row (a line with
+   no spaces, as in Japanese) breaks inside, through the inherited overflow-wrap. */
+/* The hidden copy of the line is what a screen reader reads; selecting and copying the lyrics
+   must not pick it up as well. */
+.line .visually-hidden {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .line .w {
   display: inline-block;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .line .ch {
@@ -1015,15 +1159,29 @@ code {
   }
 }
 
+/* Starts right under the deck. It may shrink to its panel and scroll inside it, so it can
+   never spill over the seek bar; the rules below keep it from needing to. */
 .stageempty {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: var(--lyric-flex, flex-start);
-  justify-content: center;
+  justify-content: flex-start;
   gap: 12px;
-  padding: 24px 0;
+  padding: clamp(12px, 3vh, 28px) 0 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   text-align: var(--lyric-align, left);
+}
+
+.stageempty::-webkit-scrollbar {
+  display: none;
+}
+
+.stageempty > * {
+  flex: none;
 }
 
 .stageempty__title {
@@ -1047,6 +1205,47 @@ code {
   margin-top: 10px;
 }
 
+/* Small phones and short windows: the panel is 160 to 270px tall, so the two actions shrink to
+   one row where they fit and the block gives up its air first, then its label. */
+@media (max-height: 700px) and (max-width: 959px), (max-height: 560px) {
+  .stageempty {
+    gap: 8px;
+    padding: 12px 0 8px;
+  }
+
+  .stageempty__actions {
+    gap: 8px;
+    margin-top: 6px;
+  }
+
+  .stageempty__actions .btn {
+    position: relative;
+    min-height: 36px;
+    padding: 0 14px;
+    font-size: 0.8125rem;
+  }
+
+  .stageempty__actions .btn::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+}
+
+@media (max-height: 600px) and (max-width: 959px), (max-height: 560px) {
+  .stageempty .eyebrow {
+    display: none;
+  }
+}
+
+/* The smallest panels (under 320px wide, or a small phone on its side): the title and the two
+   actions are what must stay. */
+@media (max-height: 600px) and (max-width: 319px), (max-height: 340px) and (max-width: 739px) {
+  .stageempty__text {
+    display: none;
+  }
+}
+
 /* ---------- transport ---------- */
 
 .transport {
@@ -1066,7 +1265,7 @@ code {
   margin-bottom: 6px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-note, 18px);
   background: var(--surface);
   -webkit-backdrop-filter: var(--glass, none);
   backdrop-filter: var(--glass, none);
@@ -1084,6 +1283,27 @@ code {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+/* Phones: an open tuner takes its height from the lyrics it is meant to tune, so it keeps to
+   one row. The buttons already say what they shift. */
+@media (max-width: 599px), (max-height: 560px) {
+  .tuner {
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .tuner__label {
+    display: none;
+  }
+
+  .tuner__value {
+    min-width: 3.4em;
+  }
+
+  .tuner .btn--small {
+    padding: 0 12px;
+  }
 }
 
 .transport__seek {
@@ -1109,8 +1329,9 @@ code {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 28px;
-  margin: 0;
+  /* 44px to aim at, 28px of layout: the rest hangs over the gaps above and below */
+  height: 44px;
+  margin: -8px 0;
   background: transparent;
   cursor: pointer;
   touch-action: pan-y;
@@ -1119,7 +1340,7 @@ code {
 .seekbar::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--seek, var(--accent)) var(--fill), var(--line-strong) var(--fill));
+  background: linear-gradient(to right, var(--seek, var(--accent)) var(--fill), var(--seek-track, var(--line-strong)) var(--fill));
 }
 
 .seekbar::-webkit-slider-thumb {
@@ -1131,7 +1352,7 @@ code {
   border: 0;
   border-radius: 50%;
   background: var(--seek, var(--accent));
-  box-shadow: 0 0 0 4px var(--accent-soft);
+  box-shadow: var(--thumb-ring, 0 0 0 4px var(--accent-soft));
   transition: transform 0.2s ease;
 }
 
@@ -1142,7 +1363,7 @@ code {
 .seekbar::-moz-range-track {
   height: 4px;
   border-radius: 999px;
-  background: var(--line-strong);
+  background: var(--seek-track, var(--line-strong));
 }
 
 .seekbar::-moz-range-progress {
@@ -1157,7 +1378,7 @@ code {
   border: 0;
   border-radius: 50%;
   background: var(--seek, var(--accent));
-  box-shadow: 0 0 0 4px var(--accent-soft);
+  box-shadow: var(--thumb-ring, 0 0 0 4px var(--accent-soft));
 }
 
 .transport__row {
@@ -1217,7 +1438,7 @@ code {
 
 .steps {
   display: inline-flex;
-  padding: 3px;
+  padding: var(--seg-pad, 3px);
   border: 1px solid var(--line);
   border-radius: var(--radius-btn);
   background: var(--surface-2);
@@ -1230,7 +1451,7 @@ code {
   min-height: 34px;
   padding: 0 14px 0 10px;
   border: 0;
-  border-radius: calc(var(--radius-btn) - 3px);
+  border-radius: calc(var(--radius-btn) - var(--seg-pad, 3px));
   background: transparent;
   color: var(--text-2);
   font-size: 0.8125rem;
@@ -1243,7 +1464,7 @@ code {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--line-strong);
+  background: var(--step-bg, var(--line-strong));
   color: var(--text);
   font-size: 0.6875rem;
   font-variant-numeric: tabular-nums;
@@ -1268,6 +1489,14 @@ code {
   gap: 10px;
 }
 
+/* Last resort on a very small screen: the button scrolls into reach instead of landing on the
+   transport. */
+.studio__pane[data-step='write'] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
 .studio__help {
   flex: none;
   color: var(--text-2);
@@ -1282,7 +1511,8 @@ code {
 
 .studio__text {
   flex: 1;
-  min-height: 120px;
+  min-height: 88px;
+  overscroll-behavior: contain; /* a pull past the top of pasted lyrics must not reload the page */
   width: 100%;
   padding: 16px 18px;
   border: 1px solid var(--line-strong);
@@ -1318,10 +1548,14 @@ code {
   min-height: 72px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* the list fades out at its bottom edge, and its last row can scroll clear of the fade */
+  padding-bottom: 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface);
   scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - min(26px, 28%)), transparent);
+  mask-image: linear-gradient(#000 calc(100% - min(26px, 28%)), transparent);
 }
 
 .syncrow {
@@ -1386,7 +1620,7 @@ code {
 
 .syncrow.is-cursor {
   background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent-line, var(--accent));
 }
 
 /* Listening to a line and nudging it only mean something once the line has a time. */
@@ -1418,7 +1652,7 @@ code {
   min-height: 32px;
   padding: 0 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-note, 10px);
   background: var(--sheet);
   color: var(--text);
   font-size: 0.75rem;
@@ -1470,7 +1704,7 @@ code {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
-  touch-action: manipulation;
+  touch-action: none; /* a press here is always a tap, never the start of a scroll */
   transition: transform 0.08s ease, background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
@@ -1503,8 +1737,9 @@ code {
 
 .studio__pane[data-step='save'] {
   overflow-y: auto;
+  overscroll-behavior: contain;
   gap: 16px;
-  padding-top: 6px;
+  padding: 6px 0;
 }
 
 .studio__summary {
@@ -1535,13 +1770,28 @@ code {
 .studio__note {
   padding: 14px 16px;
   border: 1px dashed var(--line-strong);
-  border-radius: 16px;
+  border-radius: var(--radius-note, 16px);
   color: var(--text-2);
   font-size: 0.8125rem;
 }
 
 .studio__note strong {
   color: var(--text);
+}
+
+/* The notice js/studio.js puts at the top of the studio: it keeps its height when the panes
+   below want the room, and its button sits under the sentence. */
+.studio > .studio__note {
+  flex: none;
+}
+
+.studio__note .btn {
+  margin-top: 10px;
+}
+
+/* Waiting for a song's lyrics: the text box cannot be typed in yet, and looks it. */
+.studio__text:disabled {
+  opacity: 0.55;
 }
 
 .studio__pane[data-step='save'] .btn--quiet {
@@ -1561,7 +1811,7 @@ code {
 }
 
 /* On a phone the studio needs its height for the line list: one compact transport row. */
-@media (max-width: 959px) {
+@media (max-width: 959px), (max-height: 560px) {
   .app[data-view='studio'] .transport {
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
@@ -1603,11 +1853,50 @@ code {
 
   .studio__pane[data-step='sync'] {
     overflow-y: auto;
+    overscroll-behavior: contain;
     scrollbar-width: none;
   }
 
   .synclist {
-    min-height: 132px;
+    min-height: 88px;
+  }
+}
+
+/* Small phones and short windows: the write step's button and the tap button have to be on
+   screen without scrolling, so the pane sheds what the visitor can do without. */
+@media (max-height: 700px) and (max-width: 399px), (max-height: 560px) {
+  /* the three step tabs say where you are; the heading would push them onto a second row */
+  .studio__title {
+    display: none;
+  }
+}
+
+@media (max-height: 700px) and (max-width: 959px), (max-height: 560px) {
+  .studio__pane[data-step='sync'] .studio__help {
+    display: none;
+  }
+
+  .synclist {
+    min-height: 60px;
+  }
+}
+
+@media (max-height: 600px) and (max-width: 959px), (max-height: 560px) {
+  .studio__pane[data-step='write'] .studio__help,
+  .tapzone__next {
+    display: none;
+  }
+
+  .studio__text {
+    min-height: 72px;
+  }
+
+  .synclist {
+    min-height: 48px;
+  }
+
+  .tapbtn {
+    min-height: 56px;
   }
 }
 
@@ -1634,6 +1923,19 @@ dialog:not([open]) {
   border: 0;
   background: transparent;
   overflow: hidden;
+  /* Only matters where showModal() is missing and the dialog is not in the top layer:
+     it has to sit above .app (z-index 1) to be seen and used. */
+  z-index: 50;
+}
+
+/* Those browsers have no ::backdrop either: js/ui.js marks the dialog, and its own box
+   carries the veil. */
+.sheet.is-fallback {
+  background: var(--scrim, rgba(20, 16, 24, 0.42));
+}
+
+.ending.is-fallback {
+  background: var(--scrim-strong, rgba(20, 16, 24, 0.62));
 }
 
 .sheet[open] {
@@ -1656,9 +1958,10 @@ dialog:not([open]) {
   padding: 20px var(--sheet-pad, 22px) calc(22px + env(safe-area-inset-bottom));
   border: 1px solid var(--line);
   border-bottom: 0;
-  border-radius: 28px 28px 0 0;
+  border-radius: var(--radius-sheet, 28px) var(--radius-sheet, 28px) 0 0;
   background: var(--sheet);
-  box-shadow: 0 -20px 60px -20px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-sheet, 0 -20px 60px -20px rgba(0, 0, 0, 0.35));
+  overscroll-behavior: contain;
   animation: sheet-up 0.42s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -1739,9 +2042,10 @@ button.sheet__link {
 .themeopt {
   display: grid;
   gap: 10px;
+  align-content: start; /* a short description must not spread the rows of its card */
   padding: 10px 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-tile, 20px);
   background: transparent;
   text-align: left;
   transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
@@ -1752,8 +2056,8 @@ button.sheet__link {
 }
 
 .themeopt[aria-checked='true'] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: var(--accent-line, var(--accent));
+  box-shadow: 0 0 0 1px var(--accent-line, var(--accent));
 }
 
 .themeopt__swatch {
@@ -1765,7 +2069,7 @@ button.sheet__link {
   height: 86px;
   padding: 12px;
   overflow: hidden;
-  border-radius: 13px;
+  border-radius: calc(var(--radius-tile, 20px) - 7px);
   /* data-theme on this element switches the variables below to that theme's values */
   background: var(--bg-layers, none), var(--bg);
   box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.18);
@@ -1829,6 +2133,7 @@ button.sheet__link {
   color: var(--text-2);
   font-size: 0.75rem;
   line-height: 1.45;
+  text-wrap: balance;
 }
 
 /* ---------- ending ---------- */
@@ -1840,10 +2145,11 @@ button.sheet__link {
   overflow-y: auto;
 }
 
+/* Blurred and drained enough that the player and YouTube's red button are gone, not smudged. */
 .ending::backdrop {
   background: var(--scrim-strong, rgba(20, 16, 24, 0.62));
-  -webkit-backdrop-filter: blur(14px);
-  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(40px) saturate(0.25);
+  backdrop-filter: blur(40px) saturate(0.25);
 }
 
 .ending__panel {
@@ -1856,17 +2162,23 @@ button.sheet__link {
 }
 
 .ticket {
-  --tear: calc(100% - 118px);
+  /* The height of the two side notches: the middle of the dashed line, which sits above the
+     bottom padding (18), the foot (52, fixed below) and its own margin (14) and is 2px thick. */
+  --tear: calc(100% - 85px);
   position: relative;
   width: min(336px, 100%);
   padding: 20px 22px 18px;
   border-radius: var(--ticket-radius, 22px);
   background: var(--ticket-bg);
   color: var(--ticket-text);
-  -webkit-mask: radial-gradient(circle at 0 var(--tear), transparent 10px, #000 10.6px) left / 51% 100% no-repeat,
-    radial-gradient(circle at 100% var(--tear), transparent 10px, #000 10.6px) right / 51% 100% no-repeat;
-  mask: radial-gradient(circle at 0 var(--tear), transparent 10px, #000 10.6px) left / 51% 100% no-repeat,
-    radial-gradient(circle at 100% var(--tear), transparent 10px, #000 10.6px) right / 51% 100% no-repeat;
+  /* One full-size layer per notch, intersected. Two half-width layers side by side left a
+     small step in the bottom edge where they overlapped. */
+  -webkit-mask: radial-gradient(circle at 0 var(--tear), transparent var(--ticket-notch, 10px), #000 calc(var(--ticket-notch, 10px) + 0.6px)),
+    radial-gradient(circle at 100% var(--tear), transparent var(--ticket-notch, 10px), #000 calc(var(--ticket-notch, 10px) + 0.6px));
+  -webkit-mask-composite: source-in;
+  mask: radial-gradient(circle at 0 var(--tear), transparent var(--ticket-notch, 10px), #000 calc(var(--ticket-notch, 10px) + 0.6px)),
+    radial-gradient(circle at 100% var(--tear), transparent var(--ticket-notch, 10px), #000 calc(var(--ticket-notch, 10px) + 0.6px));
+  mask-composite: intersect;
   animation: ticket-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -1929,9 +2241,9 @@ button.sheet__link {
 
 .ticket__label {
   color: var(--ticket-muted);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em; /* Hangul: wide tracking pulls the syllables apart */
 }
 
 .ticket__title {
@@ -1958,9 +2270,9 @@ button.sheet__link {
 .ticket__facts dt,
 .ticket__singer span {
   color: var(--ticket-muted);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.08em;
 }
 
 .ticket__facts dd {
@@ -1969,6 +2281,13 @@ button.sheet__link {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+}
+
+/* A 280px ticket: the date column takes the width of the date, so it does not break mid-number. */
+@media (max-width: 339px) {
+  .ticket__facts {
+    grid-template-columns: max-content 1fr 1.2fr;
+  }
 }
 
 .ticket__tear {
@@ -1982,7 +2301,8 @@ button.sheet__link {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  min-height: 46px;
+  /* A fixed height, not the height of its text: the notches are cut at --tear from the bottom. */
+  height: 52px;
 }
 
 .ticket__singer {
@@ -2021,38 +2341,21 @@ button.sheet__link {
   flex: none;
   padding: 5px 11px 4px;
   border: 2px solid var(--ticket-accent);
-  border-radius: 10px;
+  border-radius: var(--radius-note, 10px);
   color: var(--ticket-accent);
   font-family: var(--font-display);
   font-size: 0.9375rem;
-  font-weight: 800;
+  font-weight: var(--stamp-weight, 800);
   letter-spacing: 0.08em;
-  transform: rotate(-7deg);
+  transform: rotate(var(--stamp-rotate, -7deg));
   animation: stamp 0.5s 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
 }
 
 @keyframes stamp {
   from {
-    transform: rotate(-7deg) scale(1.9);
+    transform: rotate(var(--stamp-rotate, -7deg)) scale(1.9);
     opacity: 0;
   }
-}
-
-.ticket__barcode {
-  height: 26px;
-  margin-top: 14px;
-  opacity: 0.85;
-  background: repeating-linear-gradient(
-    90deg,
-    var(--ticket-text) 0 2px,
-    transparent 2px 5px,
-    var(--ticket-text) 5px 6px,
-    transparent 6px 8px,
-    var(--ticket-text) 8px 11px,
-    transparent 11px 13px,
-    var(--ticket-text) 13px 14px,
-    transparent 14px 18px
-  );
 }
 
 .ending__hint {
@@ -2087,16 +2390,18 @@ button.sheet__link {
   left: 50%;
   bottom: calc(22px + env(safe-area-inset-bottom));
   z-index: 60;
+  /* Without a width, left: 50% leaves the box only the right half of the screen to fit in. */
+  width: max-content;
   max-width: min(440px, calc(100vw - 32px));
   padding: 12px 18px;
-  border-radius: 16px;
+  border-radius: var(--radius-note, 16px);
   background: var(--toast-bg, #1f1b24);
   color: var(--toast-text, #fff);
   font-size: 0.875rem;
   font-weight: 500;
   line-height: 1.45;
   text-align: center;
-  box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-toast, 0 16px 40px -14px rgba(0, 0, 0, 0.5));
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 12px);
@@ -2106,6 +2411,16 @@ button.sheet__link {
 .toast.is-on {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+/* On the stage and in the studio the bottom of the screen is the transport: the toast sits
+   just above it, over the faded end of the lyrics, not over the play button. */
+.app[data-view='stage'] ~ .toast {
+  bottom: calc(124px + env(safe-area-inset-bottom));
+}
+
+.app[data-view='studio'] ~ .toast {
+  bottom: calc(78px + env(safe-area-inset-bottom));
 }
 
 .noscript {
@@ -2124,7 +2439,7 @@ button.sheet__link {
 
   .sheet__panel {
     border-bottom: 1px solid var(--line);
-    border-radius: 28px;
+    border-radius: var(--radius-sheet, 28px);
     padding-bottom: 22px;
   }
 
@@ -2137,7 +2452,9 @@ button.sheet__link {
   }
 }
 
-@media (min-width: 960px) {
+/* Desktop: the deck and the transport on the left, the lyrics on the right. A wide but short
+   window (a large phone on its side can reach 960px) takes the short layout further down. */
+@media (min-width: 960px) and (min-height: 561px) {
   .app {
     --gutter: clamp(28px, 4.4vw, 64px);
   }
@@ -2199,6 +2516,20 @@ button.sheet__link {
     padding: 0.36em 0;
   }
 
+  /* A tall panel: the empty state sits in its middle. Auto margins, not justify-content, so
+     the top stays reachable if the block is ever taller than the panel. */
+  .stageempty {
+    padding: 24px 0;
+  }
+
+  .stageempty > :first-child {
+    margin-top: auto;
+  }
+
+  .stageempty > :last-child {
+    margin-bottom: auto;
+  }
+
   .studio {
     padding-top: 0;
   }
@@ -2206,44 +2537,344 @@ button.sheet__link {
   .tapbtn {
     min-height: 96px;
   }
+
+  /* The transport is under the deck here: the toast goes to the lyric side. */
+  .app:not([data-view='home']) ~ .toast {
+    left: auto;
+    right: clamp(28px, 4.4vw, 64px);
+    bottom: 28px;
+    transform: translateY(12px);
+  }
+
+  .app:not([data-view='home']) ~ .toast.is-on {
+    transform: none;
+  }
 }
 
-/* On an upright phone the deck names the song right above the lyrics: no need to say it twice. */
-@media (max-width: 959px) and (min-height: 561px) {
-  .lyrics__title,
-  .lyrics__artist {
+/* Upright layout (one column). The deck names the song right above the lyrics: no need to say
+   it twice. The width test keeps small upright phones here even when they are short. */
+@media (max-width: 559px), (max-width: 959px) and (min-height: 561px) {
+  .lyrics__intro .lyrics__title,
+  .lyrics__intro .lyrics__artist {
     display: none;
   }
 }
 
-/* Short screens (landscape phones): keep the lyrics, shrink everything else. */
-@media (max-height: 560px) and (max-width: 959px) {
+/* Small upright phones (an iPhone SE or 8 with the browser bars showing, a 360x640 Android):
+   every pixel saved here goes to the lyrics. */
+@media (max-height: 600px) and (max-width: 559px) {
   .topbar {
     min-height: 44px;
-  }
-
-  .play {
-    grid-template-columns: minmax(200px, 44%) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
-    grid-template-areas: 'deck panel' 'transport panel';
-    column-gap: 20px;
-  }
-
-  .deck {
-    align-content: start;
-  }
-
-  .deck[data-shape='square'] .nowplaying__title {
-    font-size: 1.0625rem;
-  }
-
-  .playercard {
-    min-height: 0;
   }
 
   .playbtn {
     width: 52px;
     height: 52px;
+  }
+}
+
+/* Short screens: a phone on its side, or a very short window. The width floor matters: without
+   it an upright iPhone SE would get this layout and a lyric column 117px wide.
+   The player keeps its 200px at the left, with the version switch under it. Everything else
+   lives in the column beside it: hints, lyrics, transport. The deck's own box is dissolved so
+   that its children sit on the page grid; that is what lets a hint or an error go beside the
+   player, where there is room, instead of under it, where there is none. */
+@media (max-height: 560px) and (min-width: 560px) {
+  .topbar {
+    min-height: 44px;
+  }
+
+  .play {
+    --main-col: 2;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas: none;
+    column-gap: 20px;
+  }
+
+  .deck,
+  .deck[data-shape='square'] {
+    display: contents;
+  }
+
+  /* The player spans every row, and the flexible lyric row is one of them, so its height is
+     never pushed into the rows of the other column. */
+  .playercard,
+  .deck[data-shape='square'] .playercard {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: start;
+    width: 200px;
+    height: 200px;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
+
+  /* An ordinary 16:9 video gets more width, and still YouTube's 200px of height. */
+  .deck:not([data-shape='square']) .playercard {
+    width: clamp(200px, 40vw, 356px);
+  }
+
+  /* Only the version switch is left of the song details; the lyric intro names the song. */
+  .nowplaying,
+  .deck[data-shape='square'] .nowplaying {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    align-self: start;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 0;
+    margin-top: 210px; /* the player's 200px and the usual 10px gap */
+  }
+
+  .nowplaying__text,
+  .deck[data-shape='square'] .nowplaying__text {
+    display: none;
+  }
+
+  .taphint,
+  .playererror,
+  .deck[data-shape='square'] .taphint,
+  .deck[data-shape='square'] .playererror {
+    grid-column: var(--main-col);
+    grid-row: 1;
+    margin-bottom: 8px;
+  }
+
+  .taphint--quiet,
+  .deck[data-shape='square'] .taphint--quiet {
+    grid-row: 2;
+  }
+
+  .playererror,
+  .deck[data-shape='square'] .playererror {
+    grid-row: 3;
+  }
+
+  .panel {
+    grid-area: 4 / var(--main-col) / 5 / auto;
+  }
+
+  /* The seek bar shares the buttons' row when the column has room for both (it wants 200px)
+     and goes back above them when it has not: wrap-reverse stacks a second line on top. */
+  .transport {
+    grid-area: 5 / var(--main-col) / 6 / auto;
+    display: flex;
+    flex-wrap: wrap-reverse;
+    align-items: center;
+    gap: 2px 12px;
+    padding: 4px 0 max(8px, env(safe-area-inset-bottom));
+  }
+
+  .transport__row {
+    order: 1;
+    flex: 1 0 auto; /* alone on its line it spreads out; beside the seek bar it stays compact */
+    width: auto;
+  }
+
+  .transport__seek {
+    order: 2;
+    flex: 999 1 200px;
+  }
+
+  .tuner {
+    order: 3;
+    flex: 1 0 100%;
+    margin-bottom: 2px;
+    padding: 6px 10px;
+  }
+
+  .stagenotice {
+    margin-top: 0;
+  }
+
+  .playbtn {
+    width: 46px;
+    height: 46px;
+  }
+
+  .playbtn .icon {
+    width: 22px;
+    height: 22px;
+  }
+
+  .stageempty__title {
+    font-size: 1.5rem;
+  }
+
+  .studio {
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  .studio__pane {
+    gap: 8px;
+  }
+
+  /* The ticket and its buttons side by side, so the whole ticket can be captured. */
+  .ending__panel {
+    grid-template-columns: auto auto;
+    justify-content: center;
+    column-gap: 24px;
+    row-gap: 12px;
+    padding: 10px 20px;
+  }
+
+  .ticket {
+    grid-row: 1 / span 2;
+    width: 336px;
+  }
+
+  .ending__hint {
+    align-self: end;
+    max-width: 12em;
+  }
+
+  .ending__actions {
+    align-self: start;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ending__actions .btn {
+    min-height: 44px;
+  }
+
+  /* Beside the player, never over it: the toast goes to the top of the lyric column. */
+  .app:not([data-view='home']) ~ .toast {
+    top: calc(52px + env(safe-area-inset-top));
+    right: max(28px, env(safe-area-inset-right));
+    bottom: auto;
+    left: auto;
+    max-width: min(440px, calc(100vw - 304px));
+    transform: translateY(-12px);
+  }
+
+  .app:not([data-view='home']) ~ .toast.is-on {
+    transform: none;
+  }
+}
+
+/* A ticket is about 320px tall: on a short screen it is scaled down as a whole, which keeps
+   every theme's proportions (and the notch position) intact. */
+@media (max-height: 349px) and (min-width: 560px) {
+  .ticket {
+    zoom: 0.9;
+  }
+}
+
+@media (max-height: 319px) and (min-width: 560px) {
+  .ticket {
+    zoom: 0.8;
+  }
+}
+
+/* Under 300px of height (an Android phone on its side with the browser bar showing) nothing
+   fits under the player: the switch stands beside it, one version above the other. */
+@media (max-height: 299px) and (min-width: 560px) {
+  .play {
+    --main-col: 3;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    column-gap: 14px;
+  }
+
+  .nowplaying,
+  .deck[data-shape='square'] .nowplaying {
+    grid-column: 2;
+    margin-top: 0;
+  }
+
+  .seg,
+  .deck[data-shape='square'] .seg {
+    flex-direction: column;
+  }
+
+  .seg__btn,
+  .deck[data-shape='square'] .seg__btn {
+    min-height: 44px;
+  }
+
+  .nowplaying .seg__btn::after {
+    content: none;
+  }
+
+  .studio__text {
+    min-height: 60px;
+  }
+
+  .app:not([data-view='home']) ~ .toast {
+    max-width: min(440px, calc(100vw - 370px));
+  }
+}
+
+/* Where there is height to spare, the small controls are also drawn larger. */
+@media (pointer: coarse) and (min-height: 700px) {
+  .btn--small,
+  .seg__btn,
+  .steps__tab {
+    min-height: 40px;
+  }
+
+  .minibtn {
+    min-width: 44px;
+    min-height: 38px;
+  }
+
+  .btn--small::after,
+  .seg__btn::after,
+  .steps__tab::after {
+    inset: -2px 0;
+  }
+
+  .tapzone__tools .btn--small::after {
+    inset: -4px 0 0;
+  }
+
+  .minibtn::after {
+    inset: -3px 0;
+  }
+}
+
+/* Windows contrast themes replace colours and drop gradients and shadows: the four lyric states
+   would become one colour and the seek bar would lose its progress. System colours bring both back. */
+@media (forced-colors: active) {
+  .line .ch {
+    color: GrayText;
+  }
+
+  .line.is-active .ch {
+    color: CanvasText;
+  }
+
+  .line.is-active .ch.is-sung {
+    color: Highlight;
+  }
+
+  .seekbar {
+    forced-color-adjust: none;
+  }
+
+  .seekbar::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, Highlight var(--fill), GrayText var(--fill));
+  }
+
+  .seekbar::-webkit-slider-thumb {
+    background: Highlight;
+    box-shadow: none;
+  }
+
+  .seekbar::-moz-range-track {
+    background: GrayText;
+  }
+
+  .seekbar::-moz-range-progress {
+    background: Highlight;
+  }
+
+  .seekbar::-moz-range-thumb {
+    background: Highlight;
+    box-shadow: none;
   }
 }
 

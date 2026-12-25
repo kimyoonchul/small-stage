@@ -6,13 +6,46 @@
  */
 
 :root {
+  /*
+   * Optional tokens read by css/base.css. None is set here: each has its default written at
+   * the place it is used, which is the value base.css had before the token existed. A theme
+   * sets the ones it wants in its [data-theme] block and can stop overriding selectors.
+   *
+   *   --accent-line          the accent drawn as a line: the selected theme card, the ring that asks
+   *                          for a tap on the player, the cursor row in the sync list (default: --accent)
+   *   --radius-note          small boxes: notice 12px, tap hint and error 14px, tuner 18px,
+   *                          studio note and toast 16px, mini buttons and the ticket stamp 10px
+   *   --radius-sheet         dialog sheets (28px)
+   *   --radius-tile          a card in the theme picker (20px; its swatch is 7px less)
+   *   --shadow-sheet         the shadow of a sheet (0 -20px 60px -20px rgba(0, 0, 0, 0.35))
+   *   --shadow-toast         the shadow of the toast (0 16px 40px -14px rgba(0, 0, 0, 0.5))
+   *   --seek-track           the unplayed part of the seek bar (default: --line-strong)
+   *   --thumb-ring           the halo of the seek bar thumb (0 0 0 4px var(--accent-soft))
+   *   --mark-ring            the halo of the dot beside the wordmark (0 0 0 4px var(--accent-soft))
+   *   --step-bg              the number badge of a studio step tab (default: --line-strong)
+   *   --seg-pad              the inner padding of the MR/원곡 switch and the step tabs (3px)
+   *   --chip-pad             padding of a chip (0 9px)
+   *   --chip-border          border of a chip (1px solid var(--line))
+   *   --player-bg            what shows behind the video while it loads (#0b0b0c)
+   *   --intro-rest-opacity   the song title block above the lyrics once singing has started (0.75)
+   *   --stamp-rotate         tilt of the ticket stamp (-7deg), also used by its entrance
+   *   --stamp-weight         font weight of the ticket stamp (800)
+   *   --ticket-notch         radius of the two notches in the ticket's sides (10px)
+   *
+   * Read by base.css before, but easy to miss: --ending-text and --ending-line (text and button
+   * outlines on the veil behind the ticket). --grain is an opacity: use 0, not none, for no
+   * grain. The ticket sets --tear, the height of its notches, on .ticket itself: 85px from the
+   * bottom, which is its bottom padding (18) + the foot (52) + the dashed line's margin (14) +
+   * half the line. A theme that changes one of those sets --tear on .ticket to match.
+   */
   --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
     'Noto Sans KR', 'Malgun Gothic', system-ui, sans-serif;
   --font-body: var(--font-sans);
   --font-display: var(--font-sans);
   --font-lyric: var(--font-sans);
 
-  --lyric-size: clamp(1.6rem, 6.7vw, 2.05rem);
+  /* Phones: about 29px at 390px wide, for singing at arm's length. */
+  --lyric-size: clamp(1.6rem, 7.4vw, 2.4rem);
   --lyric-weight: 700;
   --lyric-leading: 1.34;
   --lyric-tracking: -0.028em;
@@ -29,6 +62,14 @@
 @media (min-width: 960px) {
   :root {
     --lyric-size: clamp(2rem, 1.1rem + 1.9vw, 3.1rem);
+  }
+}
+
+/* A phone on its side, or a short window (the short layout in base.css): the panel's height
+   is what limits the lyrics, so the size follows the height. */
+@media (max-height: 560px) and (min-width: 560px) {
+  :root {
+    --lyric-size: clamp(1.6rem, 8vh, 2.4rem);
   }
 }
 
