@@ -375,6 +375,7 @@ img {
 }
 
 .seg__btn {
+  white-space: nowrap;
   min-width: 52px;
   min-height: 34px;
   padding: 0 14px;
@@ -684,6 +685,54 @@ code {
   grid-column: 1 / -1;
 }
 
+/* Beside a 200px player there is little room: the two versions share the column evenly. */
+@media (max-width: 959px) {
+  .deck[data-shape='square'] .seg {
+    display: flex;
+    width: 100%;
+    max-width: 168px;
+  }
+
+  .deck[data-shape='square'] .seg__btn {
+    flex: 1;
+    min-width: 0;
+    padding: 0 6px;
+  }
+}
+
+/* Phones narrower than 340px: the player keeps its 200px, the details move underneath. */
+@media (max-width: 339px) {
+  .deck[data-shape='square'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .deck[data-shape='square'] .playercard {
+    justify-self: center;
+  }
+
+  .deck[data-shape='square'] .nowplaying {
+    grid-column: 1;
+    grid-row: auto;
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .deck[data-shape='square'] .nowplaying__text {
+    flex: 1;
+    width: auto;
+  }
+
+  .deck[data-shape='square'] .seg {
+    width: auto;
+  }
+
+  .deck[data-shape='square'] .seg__btn {
+    flex: none;
+    min-width: 52px;
+    padding: 0 14px;
+  }
+}
+
 .taphint--quiet {
   background: var(--surface-2);
   color: var(--text-2);
@@ -789,7 +838,6 @@ code {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  padding-bottom: calc(var(--panel-h, 420px) * 0.64);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 13%, #000 76%, transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 13%, #000 76%, transparent 100%);
   outline-offset: -3px;
@@ -845,6 +893,9 @@ code {
 }
 
 .lyrics__outro {
+  /* Room for the last line to rise to where the eye rests. It lives inside the scrolled
+     content, not on the scroller, so a short panel can still shrink to its row. */
+  padding-bottom: calc(var(--panel-h, 420px) * 0.64);
   padding-top: 2.5rem;
   color: var(--text-3);
   font-size: 0.75rem;
