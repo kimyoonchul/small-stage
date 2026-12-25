@@ -980,6 +980,9 @@ code {
   position: relative;
   flex: 1;
   min-height: 0;
+  /* What sticks out of the text on its left (a counting dot as it swells) must not be cut. */
+  margin-inline: -8px;
+  padding-inline: 8px;
   overflow-x: hidden; /* overflow-y: auto alone would make the other axis scrollable too */
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1184,7 +1187,8 @@ code {
   align-items: var(--lyric-flex, flex-start);
   justify-content: flex-start;
   gap: 12px;
-  padding: clamp(12px, 3vh, 28px) 0 12px;
+  margin-inline: -6px; /* a focus ring on what is inside must not be cut by the scrolling box */
+  padding: clamp(12px, 3vh, 28px) 6px 12px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
@@ -1225,7 +1229,7 @@ code {
 @media (max-height: 700px) and (max-width: 959px), (max-height: 560px) {
   .stageempty {
     gap: 8px;
-    padding: 12px 0 8px;
+    padding: 12px 6px 8px;
   }
 
   .stageempty__actions {
@@ -1526,6 +1530,9 @@ code {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Most panes scroll, and would cut the focus rings of what fills them from side to side. */
+  margin: -5px -6px;
+  padding: 5px 6px;
 }
 
 /* Last resort on a very small screen: the button scrolls into reach instead of landing on the
@@ -1624,6 +1631,11 @@ code {
   text-align: left;
 }
 
+/* The list cuts what sticks out of it, so the ring goes inside the row. */
+.syncrow__pick:focus-visible {
+  outline-offset: -3px;
+}
+
 .syncrow__time {
   color: var(--text-3);
   font-size: 0.8125rem;
@@ -1715,6 +1727,11 @@ code {
   font-size: 1.0625rem;
   font-weight: 700;
   white-space: nowrap;
+}
+
+#tapNext {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
@@ -1778,7 +1795,7 @@ code {
   overflow-y: auto;
   overscroll-behavior: contain;
   gap: 16px;
-  padding: 6px 0;
+  padding-block: 11px;
 }
 
 .studio__summary {
@@ -1911,10 +1928,24 @@ code {
 }
 
 @media (max-height: 700px) and (max-width: 959px), (max-height: 560px) {
-  /* js/studio.js says what the notice says once, as a toast; steps 1 and 3 have room for it */
+  /* js/studio.js says what the notice says once, as a toast. In step 3, where its button is of
+     use, the whole panel scrolls: under the notice the step's own pane would be a slit. */
   .studio__pane[data-step='sync'] .studio__help,
-  .studio[data-step='sync'] > .studio__note {
+  .studio:not([data-step='save']) > .studio__note {
     display: none;
+  }
+
+  .studio[data-step='save'] {
+    margin-inline: -6px;
+    padding-inline: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+
+  .studio[data-step='save'] > .studio__pane {
+    flex: none;
+    overflow: visible;
   }
 
   .synclist {
@@ -2513,10 +2544,16 @@ button.sheet__link {
   bottom: calc(78px + env(safe-area-inset-bottom));
 }
 
-/* Upright layout: an open tuner is part of the transport, and the toast goes above it too. */
+/* Upright layout: an open tuner is part of the transport, and the toast goes above it too. While
+   lines are being timed it goes above the tap button (its height is in here) and its tools:
+   the toast that names "되돌리기" must not lie on it. */
 @media (max-width: 559px), (max-width: 959px) and (min-height: 561px) {
   .app[data-view='stage']:has(#tuner:not([hidden])) ~ .toast {
     bottom: calc(188px + env(safe-area-inset-bottom));
+  }
+
+  .app[data-view='studio']:has(.studio[data-step='sync']) ~ .toast {
+    bottom: calc(126px + clamp(64px, 12vh, 104px) + env(safe-area-inset-bottom));
   }
 }
 
@@ -2653,7 +2690,7 @@ button.sheet__link {
   /* A tall panel: the empty state sits in its middle. Auto margins, not justify-content, so
      the top stays reachable if the block is ever taller than the panel. */
   .stageempty {
-    padding: 24px 0;
+    padding: 24px 6px;
   }
 
   .stageempty > :first-child {

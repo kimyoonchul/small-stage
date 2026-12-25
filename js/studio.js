@@ -455,6 +455,7 @@ export class Studio {
   }
 
   showStep(step) {
+    const held = document.activeElement;
     this.step = step;
     this.root.dataset.step = step;
     for (const tab of this.tabs) {
@@ -471,7 +472,7 @@ export class Studio {
     if (step === 'save') this.paintSummary();
     // The button that led here went away with its step. Not into the text box, which would raise a
     // phone's keyboard, and in the last step not onto a button, which one more Space would press.
-    if (focusIsGone()) {
+    if (focusIsGone(held)) {
       const tab = this.tabs.find((t) => t.dataset.stepTab === step);
       focusFirstShown([step === 'sync' ? this.tapBtn : step === 'save' ? this.summary : tab]);
     }

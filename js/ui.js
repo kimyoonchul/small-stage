@@ -63,10 +63,13 @@ export function focusFirstShown(nodes) {
 /**
  * True right after a change of screen that took the focused control with it. The browser would
  * drop the focus to the top of the page, and someone on a keyboard would have to start over.
+ * It may do so in the middle of the change already: a caller that does more than hide a thing
+ * notes what had the focus before it starts, and passes that.
  */
-export function focusIsGone() {
-  const node = document.activeElement;
-  return Boolean(node && node !== document.body && !node.getClientRects().length);
+export function focusIsGone(held = document.activeElement) {
+  const now = document.activeElement;
+  if (now && now !== document.body && now.getClientRects().length) return false; // it has moved on
+  return Boolean(held && held !== document.body && !held.getClientRects().length);
 }
 
 /** On a dialog that had to be opened without showModal(): no top layer and no ::backdrop there. */

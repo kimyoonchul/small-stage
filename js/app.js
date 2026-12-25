@@ -60,6 +60,7 @@ const els = {
   lyrics: $('#lyrics'),
   lyricsList: $('#lyricsList'),
   lyricsLoading: $('#lyricsLoading'),
+  lyricsStatus: $('#lyricsStatus'),
   introTitle: $('#introTitle'),
   introArtist: $('#introArtist'),
   introCredits: $('#introCredits'),
@@ -199,6 +200,10 @@ function route() {
   }
   closeDialog(els.ending);
   closeDialog(els.sheetMore);
+  // Not on the first route: the palette works while the song list is still loading, and a sheet
+  // opened in that time stays open.
+  if (state.routed) closeDialog($('#sheetTheme'));
+  const held = document.activeElement;
   state.endHeld = false;
   let landing;
   if (target.view === 'home') {
@@ -215,7 +220,7 @@ function route() {
     showPlay(target.view, song, target.params, token);
     landing = target.view === 'studio' ? [els.studioTitle] : [els.npTitle, els.introTitle, els.deck];
   }
-  if (focusIsGone()) focusFirstShown(landing);
+  if (focusIsGone(held)) focusFirstShown(landing);
   state.routed = true;
 }
 
@@ -457,6 +462,7 @@ function showStagePanel(which) {
   els.lyrics.hidden = which !== 'lyrics';
   els.stageEmpty.hidden = which !== 'empty';
   els.stageFailed.hidden = which !== 'failed';
+  els.lyricsStatus.textContent = which === 'failed' ? els.failedTitle.textContent : '';
   // The button that asked for this may have gone with its panel ("예시로 화면 미리 보기", "다시 시도").
   if (focusIsGone()) focusFirstShown([els.lyrics, els.emptyTitle, els.failedTitle]);
 }
@@ -565,6 +571,8 @@ function paintStageNotice(song, source) {
     els.stageNoticeLink.textContent = notice[1];
     els.stageNoticeLink.href = notice[2];
   }
+  // "원래 가사로 돌아가기" goes with its notice.
+  if (focusIsGone()) focusFirstShown([els.lyrics]);
 }
 
 function paintMoreLinks(view, song) {
