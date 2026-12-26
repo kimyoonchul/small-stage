@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import * as studioModule from '../js/studio.js';
 import { store } from '../js/store.js';
 import { loadDraft, saveDraft } from '../js/songs.js';
-import { parseLrc } from '../js/lrc.js';
+import { parseLrc, withWords } from '../js/lrc.js';
 import { PS } from '../js/player.js';
 
 const { Studio, reconcile } = studioModule;
@@ -922,7 +922,7 @@ test('a press while the player is still buffering times nothing', () => {
   button.fire('click'); // starts the music: buffering
   assert.equal(env.player.code, PS.BUFFERING);
   env.studio.onPlayerState();
-  assert.notEqual(env.dom.byId('tapLabel').textContent, '탭');
+  assert.notEqual(env.dom.byId('tapLabel').textContent, '꾹 누르기');
   button.fire('pointerdown');
   button.fire('click');
   env.clock.advance(1000);
@@ -933,10 +933,158 @@ test('a press while the player is still buffering times nothing', () => {
   env.player.code = PS.PLAYING;
   env.player.t = 8;
   env.studio.onPlayerState();
-  assert.equal(env.dom.byId('tapLabel').textContent, '탭');
+  assert.equal(env.dom.byId('tapLabel').textContent, '꾹 누르기');
   button.fire('pointerdown');
   button.fire('click');
   assert.equal(env.studio.lines[0].t, 8);
+});
+
+/* ---------- holding the button for as long as the singing lasts ---------- */
+
+/** Press at one time of the song and let go at another. */
+function holdButton(env, from, to) {
+  const button = env.dom.byId('tapBtn');
+  env.player.t = from;
+  button.fire('pointerdown');
+  env.player.t = to;
+  env.studio.update(to);
+  const label = env.dom.byId('tapLabel').textContent;
+  button.fire('pointerup');
+  button.fire('click');
+  return label;
+}
+const spans = (studio) => studio.lines.map((l) => [l.t, l.end]);
+
+test('hold: letting go ends the line, and one undo takes the whole press back', () => {
+  const env = fresh({ timed: 0 });
+  assert.equal(holdButton(env, 12, 15.5), '소리가 끊기면 떼기');
+  assert.deepEqual(spans(env.studio).slice(0, 2), [[12, 15.5], [null, null]]);
+  assert.equal(env.dom.byId('tapLabel').textContent, '꾹 누르기');
+  assert.deepEqual(loadDraft(env.song.id).lines[0], { text: 'made-up row 0', t: 12, end: 15.5 });
+  assert.match(env.studio.exportText(), /\[00:12\.00\]made-up row 0\n\[00:15\.50\]\n/);
+
+  holdButton(env, 18, 21);
+  env.studio.undo();
+  assert.deepEqual(spans(env.studio).slice(0, 2), [[12, 15.5], [null, null]]);
+});
+
+test('hold: a tap, a slow one too, says nothing about the end', () => {
+  const env = fresh({ timed: 0, texts: ['가나다라 마바사아 자차카타 파하', '둘째 줄'] });
+  assert.equal(holdButton(env, 12, 12.15), '꾹 누르기');
+  assert.equal(holdButton(env, 20, 20.3), '꾹 누르기', 'the last line, and the press is still down');
+  assert.deepEqual(spans(env.studio), [[12, null], [20, null]]);
+  assert.equal(env.dom.byId('tapLabel').textContent, '끝! 저장하러 가기');
+
+  // Fourteen syllables are not sung in 0.8 s.
+  env.studio.pick(0);
+  holdButton(env, 12, 12.8);
+  assert.equal(env.studio.lines[0].end, null);
+});
+
+test('hold: the Space bar works the same way', () => {
+  const env = fresh({ timed: 0 });
+  env.player.t = 12;
+  env.studio.handleKey(bodyKey(' '));
+  env.player.t = 14;
+  env.studio.handleKey({ ...bodyKey(' '), repeat: true });
+  env.player.t = 16;
+  env.studio.release('Tab');
+  assert.equal(env.studio.lines[0].end, null, 'another key coming up is not the end');
+  env.studio.release('Space');
+  assert.deepEqual(spans(env.studio).slice(0, 2), [[12, 16], [null, null]]);
+  env.player.t = 17;
+  env.studio.release('Space');
+  assert.equal(env.studio.lines[0].end, 16);
+});
+
+test('hold: a press that was lost sight of leaves only the start', () => {
+  const button = (env) => env.dom.byId('tapBtn');
+  const lost = {
+    'the window lost the focus': (env) => env.studio.letGo(),
+    'the page went away': (env) => env.studio.leave(),
+    'the song was paused': (env) => (env.player.code = PS.PAUSED),
+    'another step was opened': (env) => env.studio.setStep('save'),
+    'the song was turned back': (env) => (env.player.t = 3),
+  };
+  for (const [what, happens] of Object.entries(lost)) {
+    const env = fresh({ timed: 0 });
+    env.player.t = 12;
+    button(env).fire('pointerdown');
+    env.player.t = 16;
+    happens(env);
+    button(env).fire('pointerup');
+    assert.deepEqual(spans(env.studio)[0], [12, null], what);
+  }
+  // Taken back with the keyboard while the finger is still down.
+  const env = fresh({ timed: 0 });
+  env.player.t = 12;
+  button(env).fire('pointerdown');
+  env.studio.undo();
+  env.player.t = 16;
+  button(env).fire('pointerup');
+  assert.deepEqual(spans(env.studio)[0], [null, null]);
+});
+
+test('hold: with two thumbs the next line begins before the first thumb is up', () => {
+  const env = fresh({ timed: 0 });
+  const button = env.dom.byId('tapBtn');
+  const at = (t, type, pointerId) => {
+    env.player.t = t;
+    button.fire(type, { pointerId });
+  };
+  at(12, 'pointerdown', 1);
+  at(15, 'pointerdown', 2);
+  at(15.2, 'pointerup', 1);
+  at(19, 'pointerup', 2);
+  assert.deepEqual(spans(env.studio).slice(0, 3), [[12, null], [15, 19], [null, null]]);
+});
+
+test('hold: going over a timed song again replaces starts and ends one by one', () => {
+  const env = fresh({ texts: rowsOfText(3) });
+  env.studio.pick(0);
+  holdButton(env, 10.2, 13);
+  holdButton(env, 15.1, 18);
+  holdButton(env, 20.3, 23);
+  assert.deepEqual(spans(env.studio), [[10.2, 13], [15.1, 18], [20.3, 23]]);
+});
+
+test('the file for LRCLIB lyrics holds the times and none of the words', () => {
+  const words = parseLrc('[00:10.00]made-up row 0 and more\n[00:15.00]made-up row 1\n').lines;
+  const pub = { source: 'lrclib', meta: {}, lines: words, words };
+  const rewrite = (texts) => {
+    const env = fresh({ song: newSong({ lrclib: 7 }), texts: [], pub });
+    env.studio.setStep('write');
+    typeText(env.dom, texts.join('\n'));
+    env.studio.setStep('sync');
+    env.player.code = PS.PLAYING;
+    return env;
+  };
+  const env = rewrite(['made-up row 0', 'and more', 'made-up row 1']);
+  holdButton(env, 10, 12);
+  holdButton(env, 13, 14);
+  env.studio.pick(2);
+  holdButton(env, 15, 17);
+  env.studio.setStep('save');
+  assert.match(env.dom.byId('saveSummary').textContent, /시간만/);
+  const file = parseLrc(env.studio.exportText());
+  assert.doesNotMatch(env.studio.exportText(), /made-up|more/);
+  assert.equal(file.meta.lrclib, '7');
+  assert.deepEqual(withWords(file, words).map((l) => [l.text, l.t, l.end]), [
+    ['made-up row 0', 10, 12],
+    ['and more', 13, 14],
+    ['made-up row 1', 15, 17],
+  ]);
+  // Put online, it is this very draft: nothing to warn about, and the next file goes by LRCLIB's lines still.
+  const again = reopen(env, { ...pub, lines: withWords(file, words), ownTimes: true });
+  assert.equal(again.studio.isPublished(), true);
+  assert.equal(again.studio.exportText(), env.studio.exportText());
+
+  // With a word changed the times alone would not do.
+  const other = rewrite(['made-up line 0', 'made-up row 1']);
+  holdButton(other, 10, 12);
+  other.studio.setStep('save');
+  assert.match(other.dom.byId('saveSummary').textContent, /글자까지/);
+  assert.match(other.studio.exportText(), /made-up line 0/);
 });
 
 /* ---------- studio-5: breaks ---------- */

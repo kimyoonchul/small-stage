@@ -3,10 +3,11 @@
  *
  * Lyrics are looked up in this order:
  *   1. lyrics/<song id>.lrc   a file published with the site
- *   2. LRCLIB                 only when the registry entry names an LRCLIB track id
+ *   2. LRCLIB                 only when the registry entry names an LRCLIB track id; a file that
+ *                             holds times without words gives its times to these lyrics
  *   3. this browser's draft   work in progress from the sync studio (this device only)
  */
-import { parseLrc, readable } from './lrc.js';
+import { parseLrc, readable, isWordless, withWords } from './lrc.js';
 import { store } from './store.js';
 
 const SONG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -231,9 +232,15 @@ function fromDraft(song) {
 /** The published sources in order: lyrics, null when there are none, FAILED when that could not be found out. */
 async function fromPublished(song) {
   const file = await fromFile(song);
-  if (file && file !== FAILED) return file;
+  const read = file && file !== FAILED;
+  if (read && !isWordless(file)) return file;
   const remote = await fromLrclib(song);
-  if (remote && remote !== FAILED) return remote;
+  if (remote && remote !== FAILED) {
+    const timed = read ? withWords(file, remote.lines) : null;
+    if (read && !timed) console.warn(`[small stage] ${lyricsPath(song)} was made for other words than LRCLIB has now`);
+    // words: the lines as LRCLIB has them, which a new times-only file has to go by.
+    return { ...remote, lines: timed || remote.lines, words: remote.lines, ownTimes: Boolean(timed) };
+  }
   return file === FAILED || remote === FAILED ? FAILED : null;
 }
 
@@ -243,7 +250,7 @@ const failedLyrics = () => ({ source: null, meta: {}, lines: [], failed: true })
 /**
  * `failed: true` is only there when nothing can be shown and a published source could not be
  * reached; trying again later may well find lyrics.
- * @returns {Promise<{source:'file'|'lrclib'|'draft'|null, meta:object, lines:Array, failed?:true}>}
+ * @returns {Promise<{source:'file'|'lrclib'|'draft'|null, meta:object, lines:Array, words?:Array, ownTimes?:boolean, failed?:true}>}
  */
 export async function loadLyrics(song, { preferDraft = false } = {}) {
   if (preferDraft) {

@@ -7,6 +7,7 @@
  *   [mm:ss.xx]                     an empty line marks the end of the line before it
  *   [mm:ss.xx]<mm:ss.xx>word ...   "enhanced" word-level timestamps
  *   [ti:..] [ar:..] [offset:ms]    metadata tags
+ *   [mm:ss.xx]#120+13              times without the words, see withoutWords()
  */
 
 const TIME_TAG = /^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/;
@@ -177,6 +178,68 @@ export function serializeLrc(lines, meta = {}) {
   return out.join('\n') + '\n';
 }
 
+/* ---------- times without the words ---------- */
+
+const SPAN = /^#(\d+)\+(\d+)$/;
+
+/** A short fingerprint of a text. */
+export function hashText(text) {
+  let hash = 2166136261; // FNV-1a
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/** All words of a song in a row, and where in there each letter stands, blanks not counted. */
+function wordStream(lines) {
+  const text = lines.map((l) => readable(l.text).trim()).join(' ');
+  const at = [];
+  for (let i = 0; i < text.length; i++) if (!/\s/.test(text[i])) at.push(i);
+  return { text, at, letters: text.replace(/\s+/g, '') };
+}
+
+/**
+ * For a song whose words come from LRCLIB and whose times were made here: the same lines, each
+ * naming the letters it covers instead of holding them. "#120+13" is 13 letters from the 120th on.
+ * Lines may have been split, joined or left out, but a changed word cannot be told this way.
+ * @param {Array<{t:number,end:number|null,text:string}>} lines in singing order
+ * @param {Array<{text:string}>} words the lines as LRCLIB has them
+ * @returns {{lines:Array, letters:string}|null} letters is the fingerprint withWords() checks
+ */
+export function withoutWords(lines, words) {
+  const { letters } = wordStream(words);
+  const out = [];
+  let from = 0;
+  for (const line of lines) {
+    const own = readable(line.text).replace(/\s+/g, '');
+    const at = own ? letters.indexOf(own, from) : -1;
+    if (at < 0) return null;
+    from = at + own.length;
+    out.push({ ...line, text: `#${at}+${own.length}` });
+  }
+  return out.length ? { lines: out, letters: hashText(letters) } : null;
+}
+
+/** Is this parsed file one that holds times only? Its rows are no lyrics and must not be shown as such. */
+export function isWordless(file) {
+  return file.lines.length > 0 && file.lines.every((l) => SPAN.test(l.text));
+}
+
+/** The lines of a times-only file with their words back, or null when it was made for other words. */
+export function withWords(file, words) {
+  const { text, at, letters } = wordStream(words);
+  if (!isWordless(file) || file.meta.letters !== hashText(letters)) return null;
+  const out = [];
+  for (const line of file.lines) {
+    const [, from, count] = SPAN.exec(line.text).map(Number);
+    if (!count || from + count > at.length) return null;
+    out.push({ ...line, text: text.slice(at[from], at[from + count - 1] + 1) });
+  }
+  return out;
+}
+
 /* ---------- text layout: which syllable is sung when ---------- */
 
 const segmenter =
@@ -243,11 +306,14 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const DEFAULT_PACE = 0.42;
 
 /**
- * How fast this particular song is sung, in seconds per weight unit: the median over
- * lines that are followed closely by another line. A ballad and a fast song differ a lot,
- * and this is what lets us tell "still singing" from "instrumental break".
+ * How fast this particular song is sung, in seconds per weight unit, over lines that are followed
+ * closely by another line. A ballad and a fast song differ a lot, and this is what lets us tell
+ * "still singing" from "silent until the next line".
+ *
+ * The room a line has holds the silence after it too. The median (rank 0.5) is therefore on the
+ * slow side; a lower rank asks the lines that run straight on into the next one.
  */
-export function estimatePace(sorted, layouts) {
+export function estimatePace(sorted, layouts, rank = 0.5) {
   const rates = [];
   for (let i = 0; i + 1 < sorted.length; i++) {
     const room = sorted[i + 1].t - sorted[i].t;
@@ -256,9 +322,23 @@ export function estimatePace(sorted, layouts) {
   }
   if (rates.length < 4) return DEFAULT_PACE;
   rates.sort((a, b) => a - b);
-  const mid = rates.length >> 1;
-  const median = rates.length % 2 ? rates[mid] : (rates[mid - 1] + rates[mid]) / 2;
-  return clamp(median, 0.18, 1.2);
+  const at = rank * (rates.length - 1);
+  const low = rates[Math.floor(at)];
+  return clamp(low + (rates[Math.ceil(at)] - low) * (at % 1), 0.18, 1.2);
+}
+
+/** The rank of the lines taken to be sung from end to end, see estimatePace(). */
+const QUICK = 0.25;
+
+/**
+ * How long a line without an end marker is sung, a guess: words that need `need` seconds at the
+ * quick pace of the song, with `room` seconds until the next line. About as much room as they need
+ * is all singing. Of the room beyond that only a part is a slower voice; the rest is silence, and
+ * the fill has to be over by then instead of creeping through it.
+ */
+function singingTime(need, room) {
+  const spare = Math.max(0, room - need * 1.25);
+  return Math.min(room - Math.min(0.25, room * 0.1), need * 1.25 + Math.min(spare * 0.2, need * 0.45));
 }
 
 /** Lines that start this close together (seconds) cannot be told apart while singing. */
@@ -315,9 +395,10 @@ export function buildTimeline(lines, duration) {
   );
   const layouts = src.map((l) => layoutLine(l.text, l.words));
   const pace = estimatePace(src, layouts);
+  const quick = estimatePace(src, layouts, QUICK);
 
   const items = [];
-  let prevSungEnd = 0;
+  let quietFrom = 0; // where the break before the next line begins, if there is one
 
   src.forEach((line, i) => {
     const next = src[i + 1];
@@ -330,24 +411,23 @@ export function buildTimeline(lines, duration) {
     // With word times only the length of the last word is a guess; without them the whole line is.
     const timed = layout.wordUnits && line.words && line.words.length ? line.words : null;
     const tailStart = timed ? clamp(timed[timed.length - 1].t, line.t, limit) : line.t;
-    const tailNatural = timed
-      ? clamp((layout.total - (timed.length > 1 ? layout.wordUnits[timed.length - 2] : 0)) * pace, 0.3, 4)
-      : natural;
+    const tailUnits = timed && timed.length > 1 ? layout.total - layout.wordUnits[timed.length - 2] : layout.total;
+    const tailNatural = timed ? clamp(tailUnits * pace, 0.3, 4) : natural;
     const hasEnd = Number.isFinite(line.end) && line.end > line.t;
+    // Far more room than the words need, even sung slowly: the rest is an instrumental break.
+    const farRoom = room > Math.max(INTERLUDE_MIN + 1, natural * 1.8 + 1.5);
 
     let fillEnd;
     if (hasEnd) {
       // An end marker far past what the words need (the end of a break, the end of the track)
       // is not where the singing stops. The cap is loose so a note held on purpose still fits.
       fillEnd = Math.min(line.end, limit, tailStart + Math.max(tailNatural * 3, tailNatural + 8));
-    } else if (room > Math.max(INTERLUDE_MIN + 1, natural * 1.8 + 1.5)) {
-      // Far more room than the words need: the rest is an instrumental break.
-      fillEnd = line.t + Math.min(natural * 1.1 + 0.3, room - 1);
     } else {
-      fillEnd = limit - Math.min(0.25, room * 0.1);
+      const need = timed ? clamp(tailUnits * quick, 0.3, 4) : clamp(layout.total * quick, 1.2, 16);
+      let sung = singingTime(need, limit - tailStart);
+      if (farRoom) sung = Math.min(sung, tailNatural * 1.1 + 0.3); // so much room says nothing about the voice
+      fillEnd = tailStart + sung;
     }
-    // The estimate above knows nothing of word times: the last word must still get its turn.
-    if (timed && !hasEnd) fillEnd = Math.min(limit, Math.max(fillEnd, tailStart + tailNatural));
     fillEnd = Math.max(fillEnd, line.t + 0.2);
 
     // Where the fill is at which moment: one segment, or one per timed word.
@@ -365,7 +445,7 @@ export function buildTimeline(lines, duration) {
       segs.push({ t0: line.t, t1: fillEnd, from: 0, to: layout.total });
     }
 
-    const gapStart = i === 0 ? 0 : prevSungEnd + 0.8;
+    const gapStart = i === 0 ? 0 : quietFrom + 0.8;
     if (line.t - gapStart >= (i === 0 ? 4 : INTERLUDE_MIN - 0.8)) {
       items.push({ type: 'wait', t: gapStart, end: line.t });
     }
@@ -379,7 +459,9 @@ export function buildTimeline(lines, duration) {
       total: layout.total,
       segs,
     });
-    prevSungEnd = fillEnd;
+    // The dots of an interlude take the place of the line, and a guessed end may be too early:
+    // short of an end marker they need that much room.
+    quietFrom = hasEnd || farRoom ? fillEnd : limit;
   });
 
   return items;

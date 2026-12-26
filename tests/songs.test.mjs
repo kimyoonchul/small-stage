@@ -40,6 +40,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 
 const songs = await import('../js/songs.js');
+const { parseLrc, serializeLrc, withoutWords } = await import('../js/lrc.js');
 const { loadLyrics, loadPublishedLyrics, hasPublishedLyrics, loadRegistry, saveDraft, coverUrl } = songs;
 
 // Placeholder lines written for these tests (not from any song).
@@ -159,7 +160,7 @@ test('a file that fails does not hide lyrics LRCLIB has, and a missing file does
 test('lyrics that load keep their shape, and the file comes before LRCLIB', async () => {
   reset({ lrclib: reply(200, record({ syncedLyrics: `[ti:자리 채움]\n${LRC}` })) });
   const fromRemote = await loadLyrics(remote);
-  assert.deepEqual(Object.keys(fromRemote).sort(), ['lines', 'meta', 'source']);
+  assert.deepEqual(Object.keys(fromRemote).sort(), ['lines', 'meta', 'ownTimes', 'source', 'words']);
   assert.equal(fromRemote.source, 'lrclib');
   assert.equal(fromRemote.meta.ti, '자리 채움');
   assert.deepEqual(fromRemote.lines.map((l) => l.t), [5, 10]);
@@ -170,6 +171,40 @@ test('lyrics that load keep their shape, and the file comes before LRCLIB', asyn
   assert.equal(fromFile.source, 'file');
   assert.deepEqual(fromFile.lines.map((l) => l.t), [7]);
   assert.deepEqual(requests.map((r) => r.kind), ['file'], 'LRCLIB is not asked when the file has lyrics');
+});
+
+test('a file of times without words gives its times to the LRCLIB lyrics', async (t) => {
+  const complaints = t.mock.method(console, 'warn', () => {});
+  const words = parseLrc(LRC).lines;
+  const own = [
+    { t: 5.2, end: 7, text: '자리 채움' }, // the first line in two halves
+    { t: 7.5, end: 8, text: '첫 줄' },
+    { t: 10.3, end: 12, text: '자리 채움 둘째 줄' },
+  ];
+  const bare = withoutWords(own, words);
+  const file = serializeLrc(bare.lines, { letters: bare.letters });
+  assert.doesNotMatch(file, /자리|채움|줄/, 'no word of the lyrics is in the file');
+
+  reset({ file: reply(200, file), lrclib: reply(200, record({ syncedLyrics: LRC })) });
+  const result = await loadLyrics(remote);
+  assert.equal(result.source, 'lrclib');
+  assert.equal(result.ownTimes, true);
+  assert.deepEqual(result.lines.map(({ t, end, text }) => ({ t, end, text })), own);
+  assert.deepEqual(result.words.map((l) => l.text), ['자리 채움 첫 줄', '자리 채움 둘째 줄'], 'the lines as LRCLIB has them');
+  assert.equal(complaints.mock.callCount(), 0);
+
+  // LRCLIB has other words by now: its own times are the ones that fit them.
+  reset({ file: reply(200, file), lrclib: reply(200, record({ syncedLyrics: LRC.replace('둘째', '셋째') })) });
+  const changed = await loadLyrics(remote);
+  assert.equal(changed.ownTimes, false);
+  assert.deepEqual(changed.lines.map((l) => l.t), [5, 10]);
+  assert.equal(complaints.mock.callCount(), 1);
+
+  // Without LRCLIB there are no words, and "#0+4" must never be shown as some.
+  reset({ file: reply(200, file), lrclib: networkError() });
+  assert.deepEqual(await loadLyrics(remote), FAILED);
+  reset({ file: reply(200, file) });
+  assert.deepEqual(await loadLyrics(local), NONE);
 });
 
 test('a cached LRCLIB copy still wins: fresh without a request, old when LRCLIB fails', async (t) => {

@@ -553,7 +553,7 @@ function paintStageLyrics(song, result) {
   }
   stage.setLyrics(result.lines, song.duration);
   paintStageNotice(song, result.source);
-  els.outroNote.textContent = result.source === 'lrclib' ? '가사 싱크 제공 · LRCLIB' : '';
+  els.outroNote.textContent = result.source !== 'lrclib' ? '' : result.ownTimes ? '가사 제공 · LRCLIB' : '가사 싱크 제공 · LRCLIB';
 }
 
 /** The line above the lyrics that says when they are not the song's published ones. */
@@ -1109,6 +1109,7 @@ function wire() {
   // The page is left for the video (or for another window): with Tab, or with a click on it?
   window.addEventListener('blur', (event) => {
     state.inVideoByTab = event.timeStamp - tabAt < 300;
+    studio.letGo(); // the key or finger may come up where this page does not hear of it
   });
 
   document.addEventListener('keydown', (event) => {
@@ -1148,6 +1149,7 @@ function wire() {
   // A Space that was used as a shortcut (a tap in the studio) must not also "click" whichever
   // button has the focus. Any other Space is left alone, and so is every key inside an open sheet.
   document.addEventListener('keyup', (event) => {
+    studio.release(event.code || event.key);
     if (!isSpace(event)) return;
     const used = spaceUsed;
     spaceUsed = false;

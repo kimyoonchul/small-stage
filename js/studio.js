@@ -1,5 +1,7 @@
 /**
- * Sync studio: paste lyrics, tap along with the song to time each line, save an .lrc file.
+ * Sync studio: paste lyrics, press along with the song to time each line, save an .lrc file.
+ * A press starts a line. Held for as long as the singing lasts it also says where the line ends;
+ * after a mere tap the stage has to guess that.
  *
  * The model is a list of lines ({text, t, end}) and a cursor: the line the next tap will
  * time. Only taps, undo and picking a row move the cursor, so playback can run over
@@ -8,7 +10,7 @@
  * Line times are lyric time: the player's clock plus the song's offset, which is what the
  * stage draws against and what an .lrc file holds.
  */
-import { parseLrc, serializeLrc, splitPlainLyrics, readable, formatClock } from './lrc.js';
+import { parseLrc, serializeLrc, splitPlainLyrics, readable, formatClock, layoutLine, hashText, withoutWords } from './lrc.js';
 import { PS } from './player.js';
 import { loadDraft, saveDraft, clearDraft, lyricsPath } from './songs.js';
 import { store } from './store.js';
@@ -16,6 +18,8 @@ import { $, $$, el, toast, clamp, isTypingTarget, focusFirstShown, focusIsGone }
 
 const RUN_UP = 3; // seconds of music before a line you are about to re-time
 const NUDGE = 0.1;
+const HOLD_MIN = 0.4; // seconds: a press shorter than this was a tap
+const HOLD_PACE = 0.08; // seconds per syllable: nobody sings faster, so this too was a slow tap
 const UNDO_MAX = 100;
 const TEXT_SAVE_DELAY = 400; // ms after the last keystroke
 const CONFIRM_MIN = 500; // ms: a second press sooner than this is a double click, not an answer
@@ -195,12 +199,7 @@ export function timesLost(before, after) {
 export function fingerprint(lines) {
   const part = (v) => (Number.isFinite(v) ? String(round2(v)) : '');
   const body = lines.map((l) => `${part(l.t)}|${part(l.end)}|${l.text}`).join('\n');
-  let hash = 2166136261; // FNV-1a
-  for (let i = 0; i < body.length; i++) {
-    hash ^= body.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
+  return hashText(body);
 }
 
 const copyLines = (lines) => lines.map((l) => ({ text: l.text, t: l.t, end: l.end }));
@@ -236,6 +235,7 @@ export class Studio {
     this.loadingTimer = 0;
     this.published = []; // what every visitor sees, as studio lines
     this.publishedFailed = false;
+    this.words = null; // the lines as LRCLIB has them, when the words come from there
     this.hasDraft = false;
     this.unsaved = null; // { id, lines } while the latest draft did not reach real storage
     this.lines = [];
@@ -252,6 +252,7 @@ export class Studio {
     this.lastKeyTap = -Infinity; // no key tap yet: the first click on the tap button must count
     this.pressHandled = false; // the pointerdown already did what the click after it would do
     this.pressSnap = null; // the undo entry of a line timed by the press still in progress
+    this.held = null; // { line, by, least, shown }: the line whose press is still down
     this.warnedStorage = false;
     this.armed = null; // { button, label, at, timer } between the two presses that wipe a draft
     this.textDirty = false;
@@ -309,10 +310,18 @@ export class Studio {
       this.pressSnap = null;
       this.pressHandled = this.canTime();
       if (!this.pressHandled) return;
-      if (this.timeLine(this.getPlayer())) this.pressSnap = this.history[this.history.length - 1];
+      if (!this.timeLine(this.getPlayer())) return;
+      this.pressSnap = this.history[this.history.length - 1];
+      this.hold(`pointer ${event.pointerId}`);
+      // A finger wanders in the course of a line: let go beside the button still counts.
+      if (this.tapBtn.setPointerCapture) this.tapBtn.setPointerCapture(event.pointerId);
     });
+    this.tapBtn.addEventListener('pointerup', (event) => this.release(`pointer ${event.pointerId}`));
+    // Some phones answer a long press with a menu, which would end it.
+    this.tapBtn.addEventListener('contextmenu', (event) => event.preventDefault());
     this.tapBtn.addEventListener('pointercancel', () => {
       // The browser took the touch for a scroll, so it was not a tap after all.
+      this.held = null;
       const snap = this.pressSnap;
       this.pressHandled = false;
       this.pressSnap = null;
@@ -397,6 +406,8 @@ export class Studio {
     this.published = [];
     this.publishedFailed = false;
     this.publishedWords = false;
+    this.words = null;
+    this.held = null;
     this.hasDraft = false;
     this.lines = [];
     this.cursor = 0;
@@ -429,6 +440,7 @@ export class Studio {
     this.song = song;
     this.published = studioLines(published);
     this.publishedFailed = Boolean(published && published.failed);
+    this.words = (published && published.words) || null;
     this.publishedWords = this.published.length > 0 && published.lines.some((l) => l.words);
 
     const draft = loadDraft(song.id);
@@ -486,6 +498,7 @@ export class Studio {
 
   /** The route is leaving the studio, or the page is being hidden: keep what was typed. */
   leave() {
+    this.letGo();
     this.saveText();
   }
 
@@ -511,6 +524,7 @@ export class Studio {
 
   showStep(step) {
     const held = document.activeElement;
+    this.held = null;
     this.step = step;
     this.root.dataset.step = step;
     for (const tab of this.tabs) {
@@ -719,6 +733,7 @@ export class Studio {
     this.lines = snap.lines;
     this.cursor = snap.cursor;
     this.inspect = -1;
+    this.held = null;
   }
 
   /* ---------- the row list ---------- */
@@ -763,14 +778,23 @@ export class Studio {
       row.li.classList.toggle('is-cursor', i === open);
     });
 
-    const done = this.cursor >= this.lines.length;
+    const last = this.cursor >= this.lines.length;
+    const done = last && !this.held; // the last line is still being sung while its press is down
     const player = this.getPlayer();
     const playing = Boolean(player && player.isPlaying());
     // While the player is still buffering its clock stands still, so a press cannot time anything yet.
     const sounding = playing && player.state() === PS.PLAYING;
-    this.nextLabel.textContent = done ? '모든 줄을 맞췄어요' : this.lines[this.cursor].text;
+    this.nextLabel.textContent = done ? '모든 줄을 맞췄어요' : last ? '마지막 줄이에요' : this.lines[this.cursor].text;
     this.root.classList.toggle('is-done', done);
-    this.tapLabel.textContent = done ? '끝! 저장하러 가기' : sounding ? '탭' : playing ? '잠시만요' : '재생하고 시작';
+    this.tapLabel.textContent = done
+      ? '끝! 저장하러 가기'
+      : this.held && this.held.shown
+        ? '소리가 끊기면 떼기'
+        : sounding
+          ? '꾹 누르기'
+          : playing
+            ? '잠시만요'
+            : '재생하고 시작';
     this.tapBtn.classList.toggle('is-armed', !done && sounding);
     this.keepInView();
   }
@@ -813,6 +837,10 @@ export class Studio {
   update(time) {
     if (this.step !== 'sync' || !this.rows.length) return;
     const now = time + this.offset();
+    if (this.held && !this.held.shown && now - this.held.line.t >= this.held.least) {
+      this.held.shown = true;
+      this.paintRows();
+    }
     let playing = -1;
     for (let i = 0; i < this.lines.length; i++) {
       const t = this.lines[i].t;
@@ -842,28 +870,60 @@ export class Studio {
     return Boolean(player) && player.state() === PS.PLAYING;
   }
 
-  /** What the big button does: start the music, time the next line, or move on to saving. */
+  /** The press that has just timed a line is still down. by: which finger or key it was. */
+  hold(by) {
+    const line = this.lines[this.cursor - 1];
+    this.held = { line, by, least: Math.max(HOLD_MIN, layoutLine(line.text).total * HOLD_PACE), shown: false };
+    this.paintRows();
+  }
+
+  /** That finger or key is up again. Held long enough, the press covered the singing: the line ends here. */
+  release(by) {
+    const held = this.held;
+    if (!held || held.by !== by) return;
+    this.held = null;
+    const player = this.getPlayer();
+    const sounding = player && [PS.PLAYING, PS.ENDED].includes(player.state());
+    const now = sounding ? this.lyricNow(player) : 0;
+    if (now - held.line.t >= held.least && this.lines.includes(held.line)) {
+      held.line.end = now;
+      this.persist();
+    }
+    this.paintRows();
+  }
+
+  /** The press has been lost sight of: where it ended says nothing about the singing. */
+  letGo() {
+    if (!this.held) return;
+    this.held = null;
+    this.paintRows();
+  }
+
+  /**
+   * What the big button does: start the music, time the next line, or move on to saving.
+   * @returns {boolean} true when it timed a line
+   */
   tap() {
-    if (this.step !== 'sync' || !this.ready()) return;
+    if (this.step !== 'sync' || !this.ready()) return false;
     const player = this.getPlayer();
     if (this.cursor >= this.lines.length) {
       this.setStep('save');
-      return;
+      return false;
     }
     if (!player) {
       toast('영상이 준비되는 중이에요. 잠시만요.');
-      return;
+      return false;
     }
     if (!player.isPlaying()) {
       this.startMusic(player); // the first press only starts the music
-      return;
+      return false;
     }
     if (player.state() !== PS.PLAYING) {
       // Buffering: the clock still reads the position the song will start from.
       toast('소리가 나오기 시작하면 눌러 주세요.');
-      return;
+      return false;
     }
-    this.timeLine(player);
+    return this.timeLine(player);
   }
 
   /**
@@ -972,7 +1032,7 @@ export class Studio {
   nudge(index, direction) {
     const line = this.lines[index];
     if (!line || line.t == null) {
-      toast('아직 싱크가 없는 줄이에요. 탭으로 먼저 맞춰 주세요.');
+      toast('아직 싱크가 없는 줄이에요. 큰 버튼으로 먼저 맞춰 주세요.');
       return;
     }
     const prev = this.prevTimed(index);
@@ -1046,21 +1106,37 @@ export class Studio {
     const words = this.publishedWords
       ? ' 지금 게시된 가사에는 낱말마다 시간이 있는데, 여기서 만든 파일에는 줄이 시작되는 시간만 들어가요.'
       : '';
+    const text = !this.song.lrclib
+      ? ''
+      : this.timesOnly()
+        ? ' 파일에는 시간만 담기고, 가사 글자는 지금처럼 LRCLIB에서 불러와요.'
+        : ' 이 파일에는 가사 글자까지 들어가요.';
     this.summary.textContent =
       (left
         ? `${total}줄 가운데 ${timed}줄을 맞췄어요. 남은 ${left}줄은 파일에 들어가지 않아요.`
-        : `${total}줄 모두 맞췄어요. 이제 저장만 하면 돼요.`) + words;
+        : `${total}줄 모두 맞췄어요. 이제 저장만 하면 돼요.`) +
+      words +
+      text;
     this.root.classList.toggle('has-untimed', left > 0);
+  }
+
+  /** The timed lines without their words, when those are LRCLIB's and the page can get them there. */
+  timesOnly() {
+    if (!this.words) return null;
+    const timed = this.lines.filter((l) => l.t != null).sort((a, b) => a.t - b.t);
+    return withoutWords(timed, this.words);
   }
 
   exportText() {
     const song = this.song;
-    return serializeLrc(this.lines, {
+    const bare = this.timesOnly();
+    return serializeLrc(bare ? bare.lines : this.lines, {
       ti: song.title,
       ar: song.artist,
       al: song.album,
       length: song.duration ? formatClock(song.duration) : '',
       re: 'small stage sync studio',
+      ...(bare ? { lrclib: song.lrclib, letters: bare.letters } : {}),
     });
   }
 
@@ -1216,7 +1292,7 @@ export class Studio {
       if (event.key === 'Enter' && event.target !== this.tapBtn && event.target !== document.body) return false;
       if (!event.repeat) {
         this.lastKeyTap = performance.now();
-        this.tap();
+        if (this.tap()) this.hold(event.code || event.key);
       }
       return true;
     }

@@ -14,6 +14,9 @@ import {
   splitPlainLyrics,
   splitGraphemes,
   estimatePace,
+  withoutWords,
+  withWords,
+  isWordless,
 } from '../js/lrc.js';
 
 // Placeholder lines written for these tests (not from any song).
@@ -376,4 +379,63 @@ test('a held note marked on purpose keeps its end', () => {
   const timed = firstLine(lines, 60);
   assert.equal(timed.fillEnd, 31);
   assert.deepEqual(timed.segs.map((s) => s.t0), [10, 16, 22, 28]);
+});
+
+test('the fill keeps to the quick pace of the song instead of creeping through a silence', () => {
+  // Ten syllables take 2.5 s where one line runs on into the next.
+  const text = '가나다라마바사아자차';
+  const starts = [10, 12.5, 15, 17.5, 20, 22.5, 25, 31, 41];
+  const items = buildTimeline(starts.map((t) => ({ t, text })), 60).filter((i) => i.type === 'line');
+  const sung = items.map((i) => i.fillEnd - i.t);
+  for (let i = 0; i < 6; i++) assert.ok(sung[i] >= 2.2 && sung[i] <= 2.5, `line ${i + 1} is sung to the next: ${sung[i]}`);
+  assert.ok(sung[6] > 2.5 && sung[6] < 4, `6 s of room: ${sung[6]}`);
+  assert.ok(sung[7] >= 2.5 && sung[7] < 4.5, `10 s of room: ${sung[7]}`);
+  assert.equal(filledUnits(items[7], 36), items[7].total, 'full, and waiting for the next line');
+});
+
+test('more room never means less singing, up to where a break begins', () => {
+  const text = '가나다라마바사아자차';
+  let last = 0;
+  for (let room = 1; room <= 7; room += 0.05) {
+    const starts = [10, 12.5, 15, 17.5, 20, 22.5, 25, 25 + room];
+    const line = buildTimeline(starts.map((t) => ({ t, text })), 60).filter((i) => i.type === 'line')[6];
+    const sung = line.fillEnd - line.t;
+    assert.ok(sung >= last - 0.02 && sung <= room, `${room} s of room: ${sung} after ${last}`);
+    last = sung;
+  }
+});
+
+test('a guessed end shorter than a break puts no dots over the line', () => {
+  const text = '가나다라마바사아자차';
+  const starts = [10, 12.5, 15, 17.5, 20, 22.5, 25, 31];
+  const items = buildTimeline(starts.map((t) => ({ t, text })), 40);
+  assert.deepEqual(items.map((i) => i.type), ['wait', ...starts.map(() => 'line')]);
+  // The same line with its end marked has nothing to guess, and the dots come.
+  const marked = buildTimeline(starts.map((t) => ({ t, text, end: t === 25 ? 25.5 : null })), 40);
+  assert.equal(marked.filter((i) => i.type === 'wait').length, 1, '5.5 s are no interlude yet');
+  const longer = buildTimeline(starts.map((t) => ({ t: t === 31 ? 33 : t, text, end: t === 25 ? 26 : null })), 40);
+  assert.equal(longer.filter((i) => i.type === 'wait').length, 2);
+});
+
+test('times without words: split, joined and dropped lines come back, changed words do not', () => {
+  const words = [{ text: A }, { text: B }, { text: A }, { text: C }];
+  const lines = [
+    { t: 1, end: 2, text: '하나 둘' },
+    { t: 3, end: null, text: '셋 넷 다섯' },
+    { t: 5, end: 6, text: A }, // the second time, after a stretch that was left out
+    { t: 8, end: null, text: C },
+  ];
+  const bare = withoutWords(lines, words);
+  assert.ok(bare.lines.every((l) => /^#\d+\+\d+$/.test(l.text)));
+  const file = parseLrc(serializeLrc(bare.lines, { letters: bare.letters }));
+  assert.ok(isWordless(file));
+  const back = withWords(file, words);
+  assert.deepEqual(back.map((l) => [l.t, l.end, l.text]), lines.map((l) => [l.t, l.end, l.text]));
+
+  assert.equal(withoutWords([{ t: 1, end: null, text: '하나 두울' }], words), null);
+  assert.equal(withoutWords([], words), null);
+  assert.equal(withWords(file, [...words, { text: B }]), null, 'made for other words');
+  assert.equal(withWords({ ...file, lines: [{ t: 1, end: null, text: '#30+99' }] }, words), null, 'past the end');
+  assert.equal(isWordless(parseLrc(`[00:01.00]#0+3\n[00:02.00]${A}`)), false, 'a hashtag in real lyrics');
+  assert.equal(isWordless(parseLrc('')), false);
 });

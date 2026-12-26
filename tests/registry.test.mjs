@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { loadRegistry } from '../js/songs.js';
-import { parseLrc } from '../js/lrc.js';
+import { parseLrc, isWordless } from '../js/lrc.js';
 import { THEMES } from '../js/themes.js';
 
 const at = (rel) => fileURLToPath(new URL(`../${rel}`, import.meta.url));
@@ -60,7 +60,12 @@ test('every file in lyrics/ belongs to a song and has timed lines', async () => 
     if (name.startsWith('.')) continue;
     assert.match(name, /\.lrc$/, `lyrics/${name}: only .lrc files are read`);
     assert.ok(ids.includes(name.slice(0, -4)), `lyrics/${name}: no song has this id`);
-    assert.ok(parseLrc(readFileSync(at(`lyrics/${name}`), 'utf8')).lines.length > 0, `lyrics/${name}: no timed line`);
+    const file = parseLrc(readFileSync(at(`lyrics/${name}`), 'utf8'));
+    assert.ok(file.lines.length > 0, `lyrics/${name}: no timed line`);
+    if (!isWordless(file)) continue;
+    const song = songs.find((s) => s.id === name.slice(0, -4));
+    assert.ok(song.lrclib, `lyrics/${name} holds times only: the song needs its "lrclib" number for the words`);
+    assert.ok(file.meta.letters, `lyrics/${name}: the [letters:..] line is missing`);
   }
 });
 
